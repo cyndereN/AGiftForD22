@@ -64,14 +64,15 @@ namespace D22
         public string PendingHint()
         {
             if (flow == null || !HasPending) return null;
-            if (flow.Chapter != "D22_Hutong" && flow.Chapter != "D22_Bootstrap" && flow.Chapter != "D22_LiveScan") return null;
+            if (flow.Chapter != "D22_Hutong" && flow.Chapter != "D22_Bootstrap" && flow.Chapter != "D22_LiveScan" && flow.Chapter != D22BridgeBlockout.SceneName) return null;
             if (!Active) return "V 暗影";
-            return Aiming ? "按住 R，录 3 秒" : "顺着电波找声音";
+            if (Aiming) return "按住 R，录 3 秒";
+            return flow.Chapter == D22BridgeBlockout.SceneName ? "顺着电波找桥" : "顺着电波找声音";
         }
 
         public void Bind(D22GameFlow host) => flow = host;
 
-        bool InField => flow != null && (flow.Chapter == "D22_RecordShop" || flow.Chapter == "D22_Hutong" || flow.Chapter == "D22_Bootstrap" || flow.Chapter == "D22_LiveScan");
+        bool InField => flow != null && (flow.Chapter == "D22_RecordShop" || flow.Chapter == "D22_Hutong" || flow.Chapter == "D22_Bootstrap" || flow.Chapter == "D22_LiveScan" || flow.Chapter == D22BridgeBlockout.SceneName);
 
         public void OnChapter(string scene)
         {
@@ -87,6 +88,7 @@ namespace D22
             if (scene == "D22_RecordShop") BuildShopFigures();
             else if (scene == "D22_Hutong") BuildHutongFigures();
             else if (scene == "D22_LiveScan") BuildLivehouseFigures(new Vector3(-3.1f, .7f, -15.6f), new Vector3(-1.1f, .95f, -16.4f), new Vector3(1.1f, .7f, -15.6f), null);
+            else if (scene == D22BridgeBlockout.SceneName) BindBridge();
             ShowRecorder(InField);
         }
 
@@ -97,6 +99,13 @@ namespace D22
             figures = null;
             BuildLivehouseFigures(live.drumSpot, live.guitarSpot, live.bassSpot, live.transform);
             ApplySight();
+        }
+
+        void BindBridge()
+        {
+            var block = FindAnyObjectByType<D22BridgeBlockout>();
+            if (!block || !block.Bridge) return;
+            AttachSource("bridge", block.Bridge.gameObject, block.Tone, 5f, 14f, block.Bridge.position, 0.7f);
         }
 
         public void Toggle()
@@ -374,6 +383,7 @@ namespace D22
             Record01 = 1f;
             capturedFlash = 1.6f;
             aimId = null;
+            if (best.id == "bridge") Active = false;
             ApplySight();
             flow?.GrantRecorded(best.id);
         }

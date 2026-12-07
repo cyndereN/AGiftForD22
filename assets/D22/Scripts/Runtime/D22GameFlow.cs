@@ -494,7 +494,7 @@ namespace D22
             { AskHutong(); return; }
             string huntHint = Hunt?.AimHint(camera);
             string stageHint = IsLivehouse ? Stage?.Hint(camera) : null;
-            string fieldHint = Chapter == "D22_Hutong" || IsLivehouse ? phantom?.PendingHint() : null;
+            string fieldHint = Chapter == "D22_Hutong" || IsLivehouse || Chapter == D22BridgeBlockout.SceneName ? phantom?.PendingHint() : null;
             string mixHint = IsLivehouse && mixer != null && mixer.Near(camera) ? "E 混音" : null;
             string shopHint;
             if (recordShop)
@@ -517,6 +517,7 @@ namespace D22
                 : !string.IsNullOrEmpty(fieldHint) ? fieldHint
                 : !string.IsNullOrEmpty(huntHint) ? huntHint
                 : Chapter == "D22_Hutong" && Hunt != null && Hunt.Unlocked && !Hunt.QuotaDone(Sips) ? Hunt.Quota(Sips)
+                : Chapter == D22BridgeBlockout.SceneName ? (phantom != null && phantom.IsRecorded("bridge") ? "走到对面" : "V 暗影")
                 : Chapter == "D22_Hutong" && atExit ? (doorHeard ? "收集声音" : "门")
                 : atExit ? (recordShop && Sips == 0 ? "1 喝酒" : "E " + (string.IsNullOrEmpty(exit.label) ? "进去" : ShortLabel(exit.label)))
                     : "";

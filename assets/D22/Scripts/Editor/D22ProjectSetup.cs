@@ -16,7 +16,7 @@ namespace D22.Editor
     {
         const string Root="Assets/D22";
         const string Scenes=Root+"/Scenes/";
-        public static readonly string[] GameScenes={"D22_Menu","D22_RecordShop","D22_RecordShopScan","D22_Hutong","D22_HutongScan","D22_LiveScan","D22_Performance","D22_Bootstrap","D22_Environment","D22_Lighting","D22_Gameplay"};
+        public static readonly string[] GameScenes={"D22_Menu","D22_RecordShop","D22_RecordShopScan","D22_Hutong","D22_HutongScan","D22_LiveScan","D22_Performance","D22_Bootstrap","D22_Environment","D22_Lighting","D22_Gameplay","D22_Bridge"};
         const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
         static readonly string[] ScanKeys={"recordshop","hutong","live","performance"};
         static readonly string[] ScanScenes={"D22_RecordShopScan","D22_HutongScan","D22_LiveScan","D22_Performance"};
