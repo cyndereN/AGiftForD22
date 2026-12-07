@@ -156,10 +156,11 @@ namespace D22
                     new D22Choice { zh = "D-22", en = "D-22" },
                     new D22Choice { zh = "演出", en = "The show" },
                     new D22Choice { zh = "唱片店扫描", en = "Record shop scan" },
-                    new D22Choice { zh = "胡同扫描", en = "Hutong scan" }
+                    new D22Choice { zh = "胡同扫描", en = "Hutong scan" },
+                    new D22Choice { zh = "桥", en = "Bridge" }
                 }
             };
-            choose = i => flow.LoadSpace(new[] { "D22_RecordShop", "D22_Hutong", D22Bootstrap.SceneName, "D22_Performance", "D22_RecordShopScan", "D22_HutongScan" }[i]);
+            choose = i => flow.LoadSpace(new[] { "D22_RecordShop", "D22_Hutong", D22Bootstrap.SceneName, "D22_Performance", "D22_RecordShopScan", "D22_HutongScan", D22BridgeBlockout.SceneName }[i]);
             ShowChoices(question, choose);
         }
 

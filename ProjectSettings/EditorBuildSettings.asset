@@ -38,5 +38,8 @@ EditorBuildSettings:
   - enabled: 1
     path: Assets/D22/Scenes/D22_Gameplay.unity
     guid: 4a5214e34ba844fda8eeb9f9d5aed28e
+  - enabled: 1
+    path: Assets/D22/Scenes/D22_Bridge.unity
+    guid: e7b3c91a4f2d4c8e8a1b6d05f3c9e274
   m_configObjects:
     com.unity.input.settings.actions: {fileID: -944628639613478452, guid: 052faaac586de48259a63d0c4782560b, type: 3}
