@@ -211,7 +211,7 @@ namespace D22
             hole = -1;
         }
 
-        public bool TickSong(float dt, string[] pressed, int pressedCount)
+        public bool TickSong(float dt, string[] pressed, int pressedCount, bool listening = false)
         {
             if (!finaleBed || song == null) return false;
             for (int i = 0; i < library.Count; i++) EnsureBeat(library[i]);
@@ -244,7 +244,7 @@ namespace D22
                     }
                 }
                 songHead = next;
-                if (dropHits) StrikeExceptHole();
+                if (dropHits && !listening) StrikeExceptHole();
                 else StrikeStep();
             }
             if (dropHits && pressedCount > 0) Take(pressed, pressedCount);

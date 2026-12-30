@@ -36,9 +36,6 @@ namespace D22
 
         public string Game { get; private set; }
         public bool Open => Game != null;
-        public int Cricket { get; private set; }
-        public int Grind { get; private set; }
-        public int Pigeon { get; private set; }
         public Vector2 Bug { get; private set; }
         public Vector2 Knife { get; private set; }
         public Vector2 Trap => trap;
@@ -54,9 +51,6 @@ namespace D22
             && flow.Abilities.Learned("cricket")
             && flow.Abilities.Learned("pigeon")
             && flow.Abilities.Learned("scissors");
-        public const int NeedPigeon = 10, NeedGrind = 7, NeedCricket = 4, NeedDrink = 3;
-        public bool QuotaDone(int sips) => Pigeon >= NeedPigeon && Grind >= NeedGrind && Cricket >= NeedCricket && sips >= NeedDrink;
-        public string Quota(int sips) => $"需要 {Pigeon}/{NeedPigeon}个鸽哨 {Grind}/{NeedGrind}磨刀 {Cricket}/{NeedCricket}个蛐蛐 {sips}/{NeedDrink}酒";
         public float CdCricket { get; private set; }
         public float CdPigeon { get; private set; }
         public float CdGrind { get; private set; }
@@ -107,7 +101,6 @@ namespace D22
         {
             Close();
             ClearMarks();
-            Cricket = Grind = Pigeon = 0;
             heardCricket = heardPigeon = heardGrind = false;
             Spawned = false;
             CdCricket = CdPigeon = CdGrind = 0;
@@ -410,9 +403,7 @@ namespace D22
                         if (grindHits >= 3)
                         {
                             grindHits = 0;
-                            Grind++;
-                            if (Grant("scissors")) flow.CloseHunt();
-                            flow.Stage?.NoteGrind();
+                            PlayGrind();
                         }
                     }
                 }
@@ -443,15 +434,13 @@ namespace D22
         void Catch()
         {
             if (Game != "cricket") return;
-            Cricket++;
-            Grant("cricket");
+            flow.CloseHunt();
             if (cricketSfx)
             {
                 oneshot.pitch = 1;
                 oneshot.volume = 1f;
                 oneshot.PlayOneShot(cricketSfx);
             }
-            Close();
         }
 
         void ClickPigeon(Vector2 n)
@@ -461,9 +450,8 @@ namespace D22
                 if (Vector2.Distance(n, notes[i].pos) < .1f)
                 {
                     notes.RemoveAt(i);
-                    Pigeon++;
                     PlayWhistle();
-                    if (Grant("pigeon")) flow.CloseHunt();
+                    flow.CloseHunt();
                     return;
                 }
             }
@@ -506,18 +494,6 @@ namespace D22
         {
             if (grindLoop.isPlaying) grindLoop.Stop();
         }
-
-        bool Grant(string abilityId)
-        {
-            if (flow.Abilities != null && flow.Abilities.Learn(abilityId))
-            {
-                flow.UI.PlayLearnFly(abilityId);
-                return true;
-            }
-            return false;
-        }
-
-        public string Tally(int sips) => Quota(sips);
 
         static bool OnStone(Vector2 n) => n.y > .28f && n.y < .8f && n.x > .08f && n.x < .92f;
 

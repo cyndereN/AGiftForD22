@@ -203,7 +203,12 @@ namespace D22
             }
             GUI.Label(new Rect(80, 790, 500, 65), $"{placed} / 6", small);
             if (Button(new Rect(720, 780, 240, 65), "跳过")) done?.Invoke();
-            if (placed == 6 && Button(new Rect(990, 780, 300, 65), "继续")) done?.Invoke();
+            if (placed == 6 && Button(new Rect(990, 780, 300, 65), "继续")) FinishPuzzle();
+        }
+
+        public void FinishPuzzle()
+        {
+            if (mode == ScreenMode.Puzzle && placed == 6) done?.Invoke();
         }
 
         public void PlacePiece(int i)
@@ -276,9 +281,76 @@ namespace D22
 
         void HUD()
         {
+            if (flow.Shop) { WishHUD(flow.Shop); return; }
+            if (flow.Field) { WishHUD(flow.Field); return; }
             DrawChrome();
             DrawSlots();
             Fill(new Rect(718, 448, 4, 4), new Color(1, 1, 1, .6f));
+        }
+
+        void WishHUD(ID22WishView shop)
+        {
+            var center = new GUIStyle(small) { alignment = TextAnchor.MiddleCenter };
+            if (shop.Note)
+            {
+                Fill(new Rect(-Width,-Height,3*Width,3*Height), new Color(.02f,.018f,.01f,.55f));
+                var paper = new Rect(415,230,610,440);
+                Fill(paper, new Color(.91f,.86f,.72f));
+                Fill(new Rect(646,211,148,36), new Color(.16f,.42f,.54f,.8f));
+                var ink = new GUIStyle(small) { fontSize = 21 };
+                ink.normal.textColor = new Color(.17f,.14f,.11f);
+                var progress = shop.Progress;
+                string state = progress.Phase switch {
+                    WishPhase.Unmet => "未见面", WishPhase.Accepted => "已托付", WishPhase.Ready => "可回应",
+                    WishPhase.Responding => "回应中", _ => "已如愿"
+                };
+                GUI.Label(new Rect(463,270,400,35), shop.Title, ink);
+                GUI.Label(new Rect(843,270,134,35), state, new GUIStyle(ink) { alignment = TextAnchor.MiddleRight });
+                Fill(new Rect(463,314,514,2), new Color(.35f,.26f,.17f,.55f));
+                GUI.Label(new Rect(463,328,510,96), shop.Request, new GUIStyle(ink){fontSize=27});
+                GUI.Label(new Rect(463,440,520,36), "录音    /    " + shop.Recordings, ink);
+                GUI.Label(new Rect(463,483,520,84), shop.Next, ink);
+                Fill(new Rect(463,581,514,1), new Color(.35f,.26f,.17f,.4f));
+                GUI.Label(new Rect(463,594,520,38), "TAB   /   收起纸条", ink);
+                return;
+            }
+            if (shop.Talking)
+            {
+                var node = shop.Line;
+                bool choice = node.choices != null && node.choices.Length > 0;
+                Fill(new Rect(160,503,1120,320), new Color(.047f,.043f,.037f,.94f));
+                Fill(new Rect(160,503,6,320), new Color(.34f,.72f,.78f));
+                GUI.Label(new Rect(206,520,600,38), node.speaker, small);
+                GUI.Label(new Rect(1050,520,200,38), node.id == "door" || flow.Field ? "ESC  返回" : "V  离开暗影", small);
+                GUI.Label(new Rect(206,559,1030,78), node.zh, new GUIStyle(body){fontSize=27});
+                GUI.Label(new Rect(206,634,1030,65), node.en, small);
+                if (choice)
+                {
+                    for (int i=0; i<node.choices.Length; i++)
+                    {
+                        var option = node.choices[i];
+                        if (Button(new Rect(206+525*i,716,502,78), (i+1)+"    "+option.zh+"\n"+option.en))
+                        { shop.Answer(i); return; }
+                    }
+                }
+                else if (Button(new Rect(977,720,255,64),"E   继续")) shop.Answer();
+                return;
+            }
+            if (!shop.Leaving)
+            {
+                DrawChrome();
+                DrawSlots();
+                GUI.Label(new Rect(1210,35,185,40), "Tab  心愿", center);
+                Fill(new Rect(717,447,6,6), Color.white);
+            }
+            if (!string.IsNullOrEmpty(shop.Subtitle))
+            {
+                var style = new GUIStyle(center) { fontSize = 23 };
+                float width = Mathf.Clamp(style.CalcSize(new GUIContent(shop.Subtitle)).x + 48, 120, 960);
+                var caption = new Rect((Width - width) / 2, 675, width, 50);
+                Fill(caption, new Color(.025f,.023f,.019f,.68f));
+                GUI.Label(caption, shop.Subtitle, style);
+            }
         }
 
         void Ability()
@@ -293,7 +365,7 @@ namespace D22
             FrameBorder(frame);
             if (info != null)
             {
-                GUI.Label(new Rect(frame.x + 18, frame.y + 12, 280, 28), info.title, small);
+                GUI.Label(new Rect(frame.x + 18, frame.y + 12, 280, 28), flow.Shop && info.id == "drink" ? "给客人倒一杯" : info.title, small);
                 GUI.Label(new Rect(frame.x, frame.yMax - 62, frame.width, 48), info.caption + "\n" + AbilityCaptionEn(info.id), new GUIStyle(small) { alignment = TextAnchor.MiddleCenter, wordWrap = true });
             }
             if (Button(new Rect(frame.xMax - 44, frame.y + 8, 36, 36), "×")) { flow.CloseAbility(); return; }
@@ -444,11 +516,10 @@ namespace D22
             if (Button(new Rect(35, 28, 110, 44), "菜单")) flow.Pause();
             if (showHint && !string.IsNullOrEmpty(hint))
             {
-                bool tally = hint.Contains("鸽哨") || hint.Contains("吉他");
-                float w = tally ? 920 : 500;
-                var pill = new Rect((Width - w) / 2, tally ? 730 : 748, w, tally ? 56 : 42);
-                Fill(pill, new Color(0, 0, 0, tally ? .72f : .5f));
-                GUI.Label(pill, hint, new GUIStyle(small) { alignment = TextAnchor.MiddleCenter, fontSize = tally ? 22 : 19 });
+                float w = Mathf.Clamp(small.CalcSize(new GUIContent(hint)).x + 40, 104, 680);
+                var pill = new Rect((Width - w) / 2, 748, w, 42);
+                Fill(pill, new Color(0, 0, 0, .5f));
+                GUI.Label(pill, hint, new GUIStyle(small) { alignment = TextAnchor.MiddleCenter });
             }
             DrawWalk();
         }
@@ -466,7 +537,7 @@ namespace D22
                     || (flow.Stage != null && flow.Stage.Open && flow.Stage.Game == info.id);
                 Fill(box, open ? new Color(.42f, .36f, .28f, .9f) : got ? new Color(.07f, .08f, .07f, .82f) : new Color(.04f, .04f, .04f, .55f));
                 FrameBorder(box, got || open ? new Color(.96f, .94f, .9f, open ? 1 : .85f) : new Color(.96f, .94f, .9f, .35f));
-                if (got) GUI.Label(box, info.mark, mark);
+                if (got) GUI.Label(box, flow.Shop && info.id == "drink" ? "倒" : info.mark, mark);
                 float cdLeft = info.id == "drink" ? cooldown : (flow.Hunt != null ? flow.Hunt.CooldownLeft(info.id) : 0);
                 if (got && cdLeft > 0)
                 {
@@ -703,8 +774,16 @@ namespace D22
             if (flow.ReducedMotion) flyT = 2;
         }
 
+        float conductHintUntil;
+
         void DrawConduct()
         {
+            if (flow.Listening)
+            {
+                if (Time.unscaledTime < conductHintUntil)
+                    GUI.Label(new Rect(560,760,320,44), "Tab  参与演奏", new GUIStyle(small) { alignment = TextAnchor.MiddleCenter });
+                return;
+            }
             var arranged = flow.Mixer;
             if (arranged != null && arranged.Conducting)
             {
@@ -1098,7 +1177,12 @@ namespace D22
         public void ShowDrink(Action a, Action b) { pourAction = a; back = b; pour = 0; pouring = false; mode = ScreenMode.Drink; }
         public void ShowAbility() { mode = ScreenMode.Ability; abilityHeld = false; }
         public void ShowMinigame() { mode = ScreenMode.Minigame; abilityHeld = false; }
-        public void ShowConduct() { mode = ScreenMode.Conduct; abilityHeld = false; }
+        public void ShowConduct()
+        {
+            mode = ScreenMode.Conduct;
+            abilityHeld = false;
+            conductHintUntil = Time.unscaledTime + 5;
+        }
         public void ShowCredits(D22Line[] lines, Action a)
         {
             if (lines == null || lines.Length == 0) { a?.Invoke(); return; }

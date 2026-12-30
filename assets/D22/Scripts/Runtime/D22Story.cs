@@ -11,6 +11,8 @@ namespace D22
         public D22Line[] band, drumTalk, guitarTalk, bassTalk, stage, chorus, remembered, finishSong, unsure, aftersong, credits, loft;
         public D22Question chorusAsk, finaleAsk;
         public D22Question choice, hutongAsk;
+        public D22EchoLine[] shopWish, laneWish, bandWish;
+        public D22Line[] drummerEnd, studioEnd;
         public D22AbilityCopy[] abilities;
     }
 }
