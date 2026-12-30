@@ -1,4 +1,40 @@
 {
+  "laneWish": [
+    {"id":"note","speaker":"便条","zh":"今晚，D22 最后一场。","en":"Tonight. The last show at D22.","next":"drawing"},
+    {"id":"drawing","speaker":"便条","zh":"纸背画着蛐蛐、磨刀石和一群鸽子。角落里写着“小满”。","en":"A cricket, a whetstone and a flock of pigeons. In the corner, a name. Xiaoman.","next":"@note"},
+    {"id":"wait","speaker":"老太太","zh":"你听，刚才谁说再玩五分钟？","en":"Did you hear that? Who asked for five more minutes?","choices":[{"zh":"您等孩子呢？","en":"Waiting for someone?","note":"children"},{"zh":"是您吗？","en":"Was that you?","note":"name"}]},
+    {"id":"children","speaker":"老太太","zh":"我喊我儿子吃饭，喊了三十年了。今儿换我在外头玩。","en":"I called my son in for supper for thirty years. Today I get to stay out and play.","next":"name"},
+    {"id":"name","speaker":"小满","zh":"小时候，我妈就从那扇窗户喊我。她叫我小满。","en":"Mum used to call me from that window. She called me Xiaoman.","next":"please"},
+    {"id":"please","speaker":"小满","zh":"哪扇来着？把这几样声音放给我听听兴许就想起来了。","en":"Which window was it? Play those sounds for me. Maybe I'll remember.","next":"@accept"}
+  ],
+  "bandWish": [
+    {"id":"drummer","speaker":"鼓手","zh":"你刚从底下过来，能看见我吗？","en":"Could you see me from out there?","choices":[{"zh":"您下来看看？","en":"Want to come down?","note":"empty"},{"zh":"我给您留个位？","en":"Shall I save you a spot?","note":"wish"}]},
+    {"id":"empty","speaker":"鼓手","zh":"我一下来，鼓后头就没人了。","en":"If I come down, who's going to play the drums?","next":"wish"},
+    {"id":"wish","speaker":"鼓手","zh":"我跟他们演了这么些年，一回都没在底下看过我们仨。","en":"All these years together and I've never seen the three of us play.","next":"record"},
+    {"id":"record","speaker":"鼓手","zh":"录下我们仨吧。再给我占个地儿，能瞧见鼓就成。","en":"Record the three of us. Save me a spot where I can see the drums.","next":"@band"}
+  ],
+  "drummerEnd": [
+    {"zh":"你看，他俩又往边上挪了。","en":"Look, they're stepping aside again."},
+    {"zh":"他俩中间，正好能瞧见我。","en":"You can see me right between them."},
+    {"zh":"我一直以为是嫌我镲吵呢。","en":"I always thought my cymbals were too loud."}
+  ],
+  "studioEnd": [
+    {"zh":"老头  问了么？那家店，几点关？","en":"Did you ask? What time do they close?"},
+    {"zh":"你  他说，等这面听完。","en":"He said, when this side's done."}
+  ],
+  "shopWish": [
+    {"id":"hello","speaker":"店主","zh":"吃了么您？赶着去看演出啊？","en":"Eaten yet? On your way to the show?","next":"ask"},
+    {"id":"ask","speaker":"店主","zh":"今晚交钥匙。搭把手，替我看五分钟店？","en":"I hand over the keys tonight. Mind watching the shop for five minutes?","choices":[{"zh":"您要出去？","en":"Heading out?","note":"outside"},{"zh":"成，您去吧。","en":"Sure. Take your time.","note":"task"}]},
+    {"id":"outside","speaker":"店主","zh":"出去，推门，再进来。我想看看我这店。","en":"Out, then right back in. I want to see what my shop looks like.","next":"task"},
+    {"id":"task","speaker":"店主","zh":"来的人我都给倒一杯。您听听，倒到哪儿算满。","en":"I pour every guest a glass. Listen for when it fills up.","next":"@accept"},
+    {"id":"record","speaker":"店主","zh":"柜台上那瓶。靠近点儿，能听见杯子响。","en":"That bottle on the counter. Come closer and you'll hear the glass ring.","next":"@back"},
+    {"id":"empty","speaker":"店主","zh":"老板，我这杯还空着呢。","en":"Hey boss, my glass is still empty.","next":"@back"},
+    {"id":"album","speaker":"店主","zh":"这张压在柜台底下好几年了。蓝胶布上还写着“鼓太响了，重录”。","en":"This has been under the counter for years. The blue tape says “Drums too loud. Do another take.”","next":"reply"},
+    {"id":"reply","speaker":"店主","zh":"老板，这张能拆吗？我就听听，不一定买。","en":"Hey boss, can I open this one? Just a listen. Might not buy it.","choices":[{"zh":"拆吧。您慢慢听。","en":"Go ahead. Take your time.","note":"@solo"},{"zh":"您给我也听一耳朵。","en":"Let me listen in, too.","note":"@share"}]},
+    {"id":"askClose","speaker":"你","zh":"您今儿到底几点关门？","en":"What time are you closing tonight?","next":"closing"},
+    {"id":"closing","speaker":"店主","zh":"等这面听完。","en":"When this side's done.","next":"@heard"},
+    {"id":"door","speaker":"店主","zh":"等这面听完我就关门。","en":"I'll close up when this side's done.","next":"@leave"}
+  ],
   "intro": [
     {
       "zh": "五道口，被一圈高校环绕的街上，坐落着一间名叫 D22 的小酒吧。",
@@ -35,6 +71,10 @@
     {
       "zh": "珍贵的，是这间拥挤的小屋，以及那些毫无修饰、赤诚纯粹的声响。",
       "en": "What mattered was the crowded little room, and the sound left unadorned, plain and sincere."
+    },
+    {
+      "zh": "录音室的老头把机器推过来。“红的这个是录。对了，帮我问问，唱片店那人，今儿到底几点关门？”",
+      "en": "The old man slides the recorder across the desk. “Red to record. Oh, ask the man at the record shop what time he closes tonight, will you?”"
     }
   ],
   "recordShop": [
@@ -60,10 +100,7 @@
     }
   ],
   "hutong": [
-    {
-      "zh": "酒意还萦绕在喉头，我们来到了胡同。还请您先移步到那扇门前。",
-      "en": "The drink is still in the throat. Here is the hutong. Please walk to that door first."
-    }
+    { "zh": "门外是条胡同。前面那扇门上，别着一张便条。", "en": "Outside is a hutong. There's a note on the door ahead." }
   ],
   "door": [
     {

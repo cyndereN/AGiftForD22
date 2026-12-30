@@ -33,6 +33,11 @@ namespace D22
         D22GameFlow flow;
         readonly List<Signal> signals = new();
         GameObject figures;
+        internal Transform Resident { get; private set; }
+        internal Transform Drummer { get; private set; }
+        internal Transform DrumEcho { get; private set; }
+        internal Transform ShopBoss { get; private set; }
+        internal Transform ShopListener { get; private set; }
         Volume shadowGrade;
         VolumeProfile shadowProfile;
         string aimId;
@@ -129,7 +134,8 @@ namespace D22
                 body = body,
                 clip = clip,
                 aimRange = aimRange,
-                hearRange = hearRange
+                hearRange = hearRange,
+                recorded = flow.Field != null && flow.Field.Progress.Recorded(id)
             };
             var go = new GameObject(id + " Signal");
             go.transform.SetParent(body.transform, false);
@@ -184,7 +190,7 @@ namespace D22
 
         void OnGUI()
         {
-            if (!InField || flow.Loading) return;
+            if (!InField || flow.Loading || D22GameFlow.InputBlocked) return;
             Matrix4x4 matrix = GUI.matrix;
             GUI.matrix = Matrix4x4.identity;
             if (Active && Camera.main)
@@ -206,7 +212,9 @@ namespace D22
             Vector3 boss = shop.shopkeeper.position;
             Figure("Boss", boss, 1.72f, false, new Color(0.07f, 0.045f, 0.04f, 0.94f), 200f);
             Figure("Customer", boss + new Vector3(-1.35f, 0f, -1.9f), 1.62f, false, new Color(0.02f, 0.02f, 0.028f, 0.92f), 24f);
-            Figure("Customer Sitting", boss + new Vector3(1.25f, -0.15f, -1.15f), 1.55f, true, new Color(0.025f, 0.02f, 0.03f, 0.92f), 150f);
+            Figure("Customer Sitting", boss + new Vector3(2.06f, -0.19f, -1.47f), 1.55f, true, new Color(0.025f, 0.02f, 0.03f, 0.92f), 90f);
+            ShopBoss = figures.transform.Find("Boss");
+            ShopListener = figures.transform.Find("Customer Sitting");
             Figure("Customer Far", boss + new Vector3(0.85f, 0f, -3.05f), 1.58f, false, new Color(0.015f, 0.016f, 0.02f, 0.9f), -30f);
             figures.SetActive(false);
         }
@@ -221,6 +229,7 @@ namespace D22
             Vector3 stone = Grounded(hutong.grindMark);
             Figure("Resident", cricket + new Vector3(1.2f, 1.55f, 0.4f), 1.68f, false, new Color(0.05f, 0.04f, 0.045f, 0.92f), 40f);
             Figure("Resident Sitting", stone + new Vector3(-0.9f, 1.35f, 0.5f), 1.55f, true, new Color(0.03f, 0.025f, 0.03f, 0.92f), -20f);
+            Resident = figures.transform.Find("Resident Sitting");
             Figure("Resident Far", Vector3.Lerp(cricket, stone, 0.45f) + new Vector3(0.4f, 1.6f, -1.6f), 1.62f, false, new Color(0.02f, 0.02f, 0.028f, 0.9f), 110f);
             figures.SetActive(false);
         }
@@ -229,7 +238,12 @@ namespace D22
         {
             figures = new GameObject("Phantom Figures");
             if (parent) figures.transform.SetParent(parent, true);
-            Figure("Player", new Vector3(drum.x - 1.5f, 1.65f, drum.z + 1.4f), 1.72f, false, new Color(0.06f, 0.04f, 0.045f, 0.94f), 160f);
+            float facing = parent ? 180 : 0;
+            Figure("Drummer", drum, 1.72f, false, new Color(.065f,.045f,.045f,.94f), facing);
+            Drummer = figures.transform.Find("Drummer");
+            Figure("Drum echo", new Vector3(drum.x,1.55f,drum.z + (parent ? .6f : -.6f)), 1.62f, true, new Color(.04f,.03f,.04f,.94f), facing);
+            DrumEcho = figures.transform.Find("Drum echo");
+            DrumEcho.gameObject.SetActive(false);
             Figure("Player Sitting", new Vector3(guitar.x + 0.2f, 1.4f, guitar.z + 1.8f), 1.58f, true, new Color(0.03f, 0.025f, 0.03f, 0.92f), 10f);
             Figure("Player Far", new Vector3(bass.x + 1.3f, 1.62f, bass.z + 1.1f), 1.66f, false, new Color(0.02f, 0.02f, 0.03f, 0.9f), -30f);
             figures.SetActive(false);
@@ -361,6 +375,12 @@ namespace D22
             foreach (var source in signals)
             {
                 if (source.recorded || !source.beacon) continue;
+                // A dialogue or open note pauses the signal without changing sight.
+                if (source.voice)
+                {
+                    if (!source.voice.isPlaying) SyncSourceVoice(source, true);
+                    if (source.id == "drink") source.voice.volume = Mathf.Min(.9f, flow.Volume * 2.5f);
+                }
                 Vector3 to = source.beacon.position - cam.position;
                 float dist = to.magnitude;
                 if (dist < 0.2f || dist > source.aimRange) continue;

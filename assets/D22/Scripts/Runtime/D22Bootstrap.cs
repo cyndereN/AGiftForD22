@@ -66,7 +66,9 @@ namespace D22
                 yield return null;
             }
             Progress = 1f;
-            yield return new WaitForEndOfFrame();
+            // The batch editor has no rendered end-of-frame callback.
+            if (Application.isBatchMode) yield return null;
+            else yield return new WaitForEndOfFrame();
             Ready = true;
         }
 

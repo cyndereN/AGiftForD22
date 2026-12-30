@@ -28,6 +28,7 @@ namespace D22
         public string Chapter { get; private set; } = "D22_Menu";
         bool IsLivehouse => Chapter == D22Bootstrap.SceneName || Chapter == "D22_LiveScan";
         public bool HasDrink { get; private set; }
+        public bool Listening { get; private set; }
         public int Sips { get; private set; }
         public bool ReducedMotion { get; set; } = true;
         public float Volume
@@ -41,13 +42,15 @@ namespace D22
         public bool StageOpen => Stage != null && Stage.Open;
         public bool MixerOpen => mixer != null && mixer.Open;
         public D22LoftMixer Mixer => mixer;
-        bool blocked = true, bossMet, doorHeard, hutongAsked, loftHeard;
+        bool blocked = true, loftHeard;
+        public D22Journey Journey { get; private set; } = new();
+        public D22FieldWish Field { get; private set; }
         float cooldown;
         D22RecordShop recordShop;
         D22PhantomShop phantom;
         D22LoftMixer mixer;
-        Vector3 shopEntry;
-        bool walked;
+        public D22Wish ShopWish { get; private set; } = new("drink");
+        public D22ShopWish Shop { get; private set; }
         GameObject bottle;
         AudioSource audioSource;
         AudioClip[] playlist;
@@ -126,9 +129,8 @@ namespace D22
         {
             HasDrink = false;
             Sips = 0;
-            bossMet = false;
-            doorHeard = false;
-            hutongAsked = false;
+            ShopWish = new D22Wish("drink");
+            Journey = new D22Journey();
             loftHeard = false;
             finaleChoice = false;
             ownFinale = false;
@@ -192,6 +194,8 @@ namespace D22
         IEnumerator LoadRoutine(string scene)
         {
             Loading = true;
+            Shop = null;
+            Field = null;
             blocked = true;
             finaleChoice = false;
             ownFinale = false;
@@ -213,8 +217,12 @@ namespace D22
             phantom?.OnChapter(scene);
             bottle = null;
             recordShop = FindAnyObjectByType<D22RecordShop>();
-            shopEntry = Camera.main ? Camera.main.transform.position : Vector3.zero;
-            walked = false;
+            if (scene == "D22_RecordShop" && recordShop)
+            {
+                Shop = recordShop.gameObject.AddComponent<D22ShopWish>();
+                Shop.Bind(this, recordShop, phantom, story.shopWish, ShopWish);
+                if (ShopWish.Phase != WishPhase.Unmet) SpawnBottle();
+            }
             if (scene == "D22_Bootstrap")
             {
                 var bootstrap = FindAnyObjectByType<D22Bootstrap>();
@@ -252,18 +260,27 @@ namespace D22
                 SetupMood();
                 blocked = false;
                 UI.ShowHUD();
-                if (scene == "D22_RecordShop") { bossMet = false; Dialogue(story.recordShop, Resume); }
+                if (Shop) Shop.Enter();
                 else if (scene == "D22_Hutong")
                 {
-                    doorHeard = false;
-                    hutongAsked = false;
-                    var hutongLighting = FindAnyObjectByType<D22HutongLighting>();
-                    if (hutongLighting) hutongLighting.Apply(D22Feel.Dusk);
-                    Dialogue(story.hutong, Resume);
+                    Field = new GameObject("Xiaoman").AddComponent<D22LaneWish>();
+                    Field.Bind(this, phantom, Journey.Lane, story.laneWish);
+                }
+                else if (IsLivehouse)
+                {
+                    Field = new GameObject("One song in the audience").AddComponent<D22VenueWish>();
+                    Field.Bind(this, phantom, Journey.Band, story.bandWish);
                 }
                 else if (scene == "D22_Performance") OfferFinale();
             }
             Loading = false;
+        }
+
+        internal void WishModal(bool open)
+        {
+            blocked = open;
+            if (open) D22Look.Unlock();
+            else UI.ShowHUD();
         }
 
         void Resume()
@@ -331,9 +348,10 @@ namespace D22
         {
             if (id == "drink") HasDrink = true;
             Hunt?.MarkHeard(id);
-            Stage?.MarkHeard(id);
             bool fresh = Abilities != null && Abilities.Learn(id);
             if (fresh && UI != null) UI.PlayLearnFly(id);
+            if (Shop && id == "drink") { Shop.OnRecord(); return; }
+            if (Field) { Field.Recorded(id); return; }
             D22Line[] lines = id == "drink" ? story?.wine
                 : id == "cricket" ? story?.cricketTalk
                 : id == "pigeon" ? story?.pigeonTalk
@@ -353,7 +371,7 @@ namespace D22
             if (id == "cricket" || id == "pigeon" || id == "scissors") return ToggleHuntAbility(id);
             if (id == "guitar" || id == "bass" || id == "drums") return ToggleStageAbility(id);
             if (HuntOpen || AbilityOpen || StageOpen) return false;
-            if (id == "drink" && !HasDrink) return false;
+            if (id == "drink" && (!HasDrink || (Shop && !Shop.CanPour()))) return false;
             if (!Abilities.CanOpen(id)) return false;
             bool opened = Abilities.Toggle(id);
             D22Look.Unlock();
@@ -399,11 +417,15 @@ namespace D22
 
         void FinishPour()
         {
+            if (Shop)
+            {
+                Resume();
+                Shop.OnServed();
+                return;
+            }
             cooldown = Time.unscaledTime + 3;
             Sips++;
-            if (IsLivehouse) Stage?.NoteDrink();
-            if (Chapter == "D22_RecordShop") LoadSpace("D22_Hutong");
-            else if (Chapter != "D22_Hutong" && !IsLivehouse && Chapter != "D22_Performance" && Sips >= 5)
+            if (Chapter != "D22_Hutong" && !IsLivehouse && Chapter != "D22_Performance" && Sips >= 5)
             {
                 blocked = true;
                 D22Look.Unlock();
@@ -420,9 +442,11 @@ namespace D22
                 Abilities.WalkHot = !blocked && k != null && (k.wKey.isPressed || k.aKey.isPressed || k.sKey.isPressed || k.dKey.isPressed);
             if (!Loading && UI != null && UI.OffersLevelSkip && k != null && k.rightBracketKey.wasPressedThisFrame)
             { SkipChapter(); return; }
+            if ((Conductor.Running || mixer.Conducting) && k != null && k.tabKey.wasPressedThisFrame)
+                Listening = !Listening;
             if (Conductor != null && Conductor.Running)
             {
-                int slot = ReadPerformKey(k);
+                int slot = Listening ? -1 : ReadPerformKey(k);
                 if (Conductor.Tick(Time.unscaledDeltaTime, slot, out int played) )
                 {
                     if (played >= 0) Abilities?.TapSlot(played);
@@ -434,8 +458,8 @@ namespace D22
             if (mixer != null && mixer.BedOn)
             {
                 bool conduct = mixer.Conducting;
-                ReadPerformIds(conduct && mixer.Holes ? k : null);
-                bool done = mixer.TickSong(Time.unscaledDeltaTime, performIds, performCount);
+                ReadPerformIds(conduct && !Listening && mixer.Holes ? k : null);
+                bool done = mixer.TickSong(Time.unscaledDeltaTime, performIds, performCount, Listening);
                 if (conduct)
                 {
                     if (done) FinishSong();
@@ -443,6 +467,8 @@ namespace D22
                 }
             }
             if (UI != null && UI.InCredits) return;
+            if (Shop && !Loading && Shop.HandleOverlay(k)) return;
+            if (Field && !Loading && Field.Overlay(k)) return;
             if (k != null && k.escapeKey.wasPressedThisFrame)
             {
                 if (MixerOpen && !blocked) { mixer.ClosePanel(); return; }
@@ -459,68 +485,28 @@ namespace D22
             }
             Hunt?.Tick(Camera.main, Volume);
             Stage?.Tick();
-            if (!Loading && IsLivehouse && Stage != null && Stage.ShowReady)
-            {
-                CloseStage();
-                CloseAbility();
-                CloseHunt();
-                LoadSpace("D22_Performance");
-                return;
-            }
             if (blocked || Loading || AbilityOpen || HuntOpen || StageOpen || MixerOpen || !Camera.main) return;
             if (k != null && k.vKey.wasPressedThisFrame) phantom?.Toggle();
             var camera = Camera.main;
-            if (Chapter == "D22_RecordShop")
-            {
-                walked |= Vector3.Distance(camera.transform.position, shopEntry) > 1.5f;
-                if (!recordShop && !bossMet && camera.transform.position.z < -5)
-                { bossMet = true; Dialogue(story.boss, () => { SpawnBottle(); Resume(); }); return; }
-                if (recordShop && phantom != null && phantom.Active && !bossMet && recordShop.CanTalk(camera.transform) && k != null && k.eKey.wasPressedThisFrame)
-                { TryInteract(); return; }
-            }
             var exit = NearestExit(camera.transform.position);
-            // The two return doors remain usable in the livehouse. The stage
-            // marker has its own story gate and must not bypass it.
+            if (Shop)
+            {
+                Shop.Tick(camera.transform, exit);
+                UI.UpdateHUD(Shop.Hint, HasDrink, Sips, 0);
+                if (k != null && k.eKey.wasPressedThisFrame) TryInteract();
+                return;
+            }
             bool atExit = exit && (!IsLivehouse || exit.nextScene == "D22_Hutong");
-            if (IsLivehouse && Stage != null)
-            {
-                if (!Stage.IntroPlayed && Stage.NearIntro(camera)) { MeetBand(); return; }
-                if (Stage.BandReady && !Stage.OnStagePlayed && Stage.NearStage(camera)) { StepOnStage(); return; }
-                if (!loftHeard && InLoft(camera.transform.position)) { MeetLoft(); return; }
-            }
-            if (Chapter == "D22_Hutong" && !doorHeard && atExit)
-            { MeetDoor(); return; }
-            if (Chapter == "D22_Hutong" && atExit && Hunt != null && Hunt.Unlocked && Hunt.QuotaDone(Sips) && !hutongAsked)
-            { AskHutong(); return; }
-            string huntHint = Hunt?.AimHint(camera);
-            string stageHint = IsLivehouse ? Stage?.Hint(camera) : null;
-            string fieldHint = Chapter == "D22_Hutong" || IsLivehouse || Chapter == D22BridgeBlockout.SceneName ? phantom?.PendingHint() : null;
-            string mixHint = IsLivehouse && mixer != null && mixer.Near(camera) ? "E 混音" : null;
-            string shopHint;
-            if (recordShop)
-            {
-                if (!bossMet)
-                    shopHint = phantom != null && phantom.Active
-                        ? (recordShop.CanTalk(camera.transform) ? "E 和店主说话" : "找店主")
-                        : "V 暗影";
-                else if (phantom != null && !phantom.Recorded)
-                    shopHint = !phantom.Active ? "V 暗影"
-                        : phantom.Aiming ? "按住 R，录 3 秒" : "顺着电波找酒";
-                else shopHint = Sips == 0 ? "1 喝酒" : "E 走进胡同";
-            }
-            else shopHint = !bossMet ? "往里走走" : Sips == 0 ? "1 喝酒" : "往前走";
-            string hint = Chapter == "D22_RecordShop" ? shopHint
-                : IsLivehouse && atExit ? "E " + (string.IsNullOrEmpty(exit.label) ? "出去" : ShortLabel(exit.label))
-                : !string.IsNullOrEmpty(mixHint) ? mixHint
-                : !string.IsNullOrEmpty(stageHint) ? stageHint
-                : IsLivehouse && Stage != null && !Stage.IntroPlayed ? "往舞台走"
-                : !string.IsNullOrEmpty(fieldHint) ? fieldHint
-                : !string.IsNullOrEmpty(huntHint) ? huntHint
-                : Chapter == "D22_Hutong" && Hunt != null && Hunt.Unlocked && !Hunt.QuotaDone(Sips) ? Hunt.Quota(Sips)
-                : Chapter == D22BridgeBlockout.SceneName ? (phantom != null && phantom.IsRecorded("bridge") ? "走到对面" : "V 暗影")
-                : Chapter == "D22_Hutong" && atExit ? (doorHeard ? "收集声音" : "门")
-                : atExit ? (recordShop && Sips == 0 ? "1 喝酒" : "E " + (string.IsNullOrEmpty(exit.label) ? "进去" : ShortLabel(exit.label)))
-                    : "";
+            if (IsLivehouse && !loftHeard && InLoft(camera.transform.position) && !Field.Playing)
+            { MeetLoft(); return; }
+            string hint = Field ? Field.Tick(camera, atExit) : phantom?.PendingHint();
+            if (Field && Field.Talking) return;
+            if (Field && !Field.Playing && IsLivehouse && mixer != null && mixer.Near(camera))
+                hint = "E  混音";
+            else if (atExit && (!Field || IsLivehouse) && !(Field && Field.Playing))
+                hint = "E  " + (string.IsNullOrEmpty(exit.label) ? "出去" : ShortLabel(exit.label));
+            else if (Chapter == D22BridgeBlockout.SceneName && string.IsNullOrEmpty(hint))
+                hint = phantom != null && phantom.IsRecorded("bridge") ? "走到对面" : "V 暗影";
             UI.UpdateHUD(hint, HasDrink, Sips, Abilities != null ? Abilities.CooldownLeft : Mathf.Max(0, cooldown - Time.unscaledTime));
             if (k != null && k.eKey.wasPressedThisFrame) TryInteract();
         }
@@ -549,24 +535,20 @@ namespace D22
         {
             if (blocked || Loading || AbilityOpen || HuntOpen || StageOpen || MixerOpen || !Camera.main) return;
             var camera = Camera.main;
-            if (recordShop && phantom != null && phantom.Active && !bossMet && recordShop.CanTalk(camera.transform))
+            if (Shop)
             {
-                bossMet = true;
-                Dialogue(story.boss, () => { SpawnBottle(); Resume(); }, "店主 / THE SHOPKEEPER");
+                Shop.Interact(camera.transform, NearestExit(camera.transform.position));
                 return;
             }
-            if (Hunt != null && Hunt.Spawned && Hunt.Interact(camera, (lines, after) => Dialogue(lines, after), story)) return;
+            if (Field && Field.Playing) return;
             if (IsLivehouse && mixer != null && mixer.Near(camera)) { mixer.OpenPanel(); return; }
-            if (IsLivehouse && Stage != null && Stage.Interact(camera, (title, lines, after) => Dialogue(lines, after, title), story)) return;
             var exit = NearestExit(camera.transform.position);
-            if (IsLivehouse && (!exit || exit.nextScene != "D22_Hutong")) return;
-            if (!exit || recordShop && Sips == 0) return;
-            if (Chapter == "D22_Hutong")
+            if (Field && (!IsLivehouse || !exit || exit.nextScene != "D22_Hutong"))
             {
-                if (Hunt != null && Hunt.Unlocked && Hunt.QuotaDone(Sips)) AskHutong();
-                else MeetDoor();
+                Field.Interact(camera, exit && exit.nextScene == D22Bootstrap.SceneName);
                 return;
             }
+            if (!exit) return;
             if (exit.nextScene == "END") { blocked = true; UI.ShowEnding("这个名字，至今仍被大家口口相传。", () => LoadSpace("D22_Menu")); }
             else LoadSpace(exit.nextScene);
         }
@@ -583,20 +565,6 @@ namespace D22
             return nearest;
         }
 
-        void MeetDoor()
-        {
-            if (doorHeard || story.door == null || story.door.Length == 0) return;
-            doorHeard = true;
-            Dialogue(story.door, () => { Hunt?.AfterDoor(); Resume(); }, "便条");
-        }
-
-        void MeetBand()
-        {
-            if (Stage == null || Stage.IntroPlayed || story.band == null || story.band.Length == 0) return;
-            Stage.MarkIntro();
-            Dialogue(story.band, () => { Stage.Spawn(); Resume(); }, "三大件");
-        }
-
         void MeetLoft()
         {
             if (loftHeard || story.loft == null || story.loft.Length == 0) return;
@@ -609,13 +577,6 @@ namespace D22
             if (Instance != null && Instance.Chapter == "D22_LiveScan")
                 return p.y > 2.5f && p.x > -5f && p.x < 5f && p.z < -5f && p.z > -24f;
             return p.y > 3.05f && p.y < 5.2f && p.x > -3.5f && p.x < 3.5f && p.z > 4f && p.z < 8.6f;
-        }
-
-        void StepOnStage()
-        {
-            if (Stage == null || Stage.OnStagePlayed || story.stage == null) return;
-            Stage.MarkOnStage();
-            Dialogue(story.stage, () => { Stage.BeginEncore(); Resume(); }, "舞台");
         }
 
         void OfferFinale()
@@ -654,19 +615,27 @@ namespace D22
 
         void PlayChorus()
         {
-            if (story.chorus == null || story.chorusAsk == null) { BeginSong(); return; }
+            if (Journey.Band.Did("countIn")) BeginSong();
+            else AskWhy(BeginSong);
+        }
+
+        internal void AskWhy(Action after)
+        {
+            void Continue() { Resume(); after(); }
+            if (story.chorus == null || story.chorusAsk == null) { Continue(); return; }
             Dialogue(story.chorus, () =>
             {
                 UI.ShowChoices(story.chorusAsk, i =>
                 {
                     var follow = i == 0 ? story.remembered : i == 1 ? story.finishSong : story.unsure;
-                    Dialogue(follow, BeginSong);
+                    Dialogue(follow, Continue);
                 });
             });
         }
 
         void BeginSong()
         {
+            Listening = Journey.Band.Did("countIn");
             blocked = true;
             CloseAbility();
             CloseHunt();
@@ -689,7 +658,19 @@ namespace D22
 
         void FinishSong()
         {
-            if (story.aftersong != null && story.aftersong.Length > 0) Dialogue(story.aftersong, RollCredits, "演唱完");
+            Listening = false;
+            if (Journey.Band.Did("countIn"))
+            {
+                mixer?.StopBed();
+                audioSource.Stop();
+                playlistHeld = true;
+                Dialogue(story.drummerEnd, () =>
+                {
+                    Journey.Band.Fulfil(Journey.Seat);
+                    Dialogue(story.studioEnd, RollCredits, "解忧录音室");
+                }, "鼓手");
+            }
+            else if (story.aftersong != null && story.aftersong.Length > 0) Dialogue(story.aftersong, RollCredits, "演唱完");
             else RollCredits();
         }
 
@@ -725,19 +706,6 @@ namespace D22
             if (k.digit7Key.wasPressedThisFrame || k.numpad7Key.wasPressedThisFrame) performIds[performCount++] = "drums";
         }
 
-        void AskHutong()
-        {
-            if (hutongAsked) return;
-            hutongAsked = true;
-            CloseAbility();
-            CloseHunt();
-            D22Look.Unlock();
-            blocked = true;
-            if (story.livehouse != null && story.livehouse.Length > 0)
-                Dialogue(story.livehouse, () => LoadSpace(D22Bootstrap.SceneName));
-            else LoadSpace(D22Bootstrap.SceneName);
-        }
-
         static string ShortLabel(string label)
         {
             if (string.IsNullOrEmpty(label)) return "进去";
@@ -745,9 +713,9 @@ namespace D22
             return slash > 0 ? label.Substring(0, slash) : label;
         }
 
-        void SpawnBottle()
+        internal void SpawnBottle()
         {
-            if (HasDrink) return;
+            if (bottle) return;
             var spawn = recordShop ? recordShop.bottleSpawn : null;
             var pickupPrefab = recordShop && recordShop.bottlePrefab ? recordShop.bottlePrefab : bottlePrefab;
             bottle = Instantiate(pickupPrefab, spawn ? spawn.position : new Vector3(-.36f, -.68f, -1.72f), spawn ? spawn.rotation : Quaternion.Euler(0, 160, 0));
@@ -762,7 +730,7 @@ namespace D22
                 }
             }
             bottle.name = "Wine Pickup";
-            phantom?.AttachBottle(bottle);
+            if (!ShopWish.Recorded("drink")) phantom?.AttachBottle(bottle);
         }
 
         public void AttachRecordSource(string id, GameObject body, AudioClip clip, float aimRange, float hearRange, Vector3 fallback, float beaconHeight)
