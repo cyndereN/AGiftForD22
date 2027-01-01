@@ -18,6 +18,8 @@ for path in sources:
 options = subset.Options()
 options.name_IDs += [13, 14]
 options.layout_features = []
+# Keep source glyph IDs so a rebuilt subset does not remap existing characters.
+options.retain_gids = True
 subsetter = subset.Subsetter(options)
 subsetter.populate(unicodes=chars)
 subsetter.subset(font)
