@@ -15,6 +15,8 @@ namespace D22
         public bool Active { get; private set; }
         public bool Aiming { get; private set; }
         public float Record01 { get; private set; }
+        public string TargetId => aimId;
+        public bool AwaitingRelease { get; private set; }
 
         sealed class Signal
         {
@@ -24,6 +26,7 @@ namespace D22
             public LineRenderer[] rings;
             public float[] phase;
             public AudioSource voice;
+            public D22SoundCloud cloud;
             public AudioClip clip;
             public bool recorded;
             public float aimRange = 3.2f;
@@ -40,9 +43,13 @@ namespace D22
         internal Transform ShopListener { get; private set; }
         Volume shadowGrade;
         VolumeProfile shadowProfile;
-        string aimId;
-        GameObject recorder;
-        Material shade;
+        string aimId, capturedName;
+        public string TargetName => SignalName(aimId);
+        public string Captured => capturedFlash > 0 ? capturedName : null;
+        D22Recorder recorder;
+        readonly Dictionary<Color, Material> shades = new();
+        Material bassFinish;
+        Mesh bassMesh;
         Material signal;
         Texture2D ringTex;
         float capturedFlash;
@@ -69,15 +76,16 @@ namespace D22
         public string PendingHint()
         {
             if (flow == null || !HasPending) return null;
-            if (flow.Chapter != "D22_Hutong" && flow.Chapter != "D22_Bootstrap" && flow.Chapter != "D22_LiveScan" && flow.Chapter != D22BridgeBlockout.SceneName) return null;
+            if (flow.Chapter != "D22_Hutong" && flow.Chapter != D22Bootstrap.SceneName && flow.Chapter != D22BridgeBlockout.SceneName) return null;
             if (!Active) return "V 暗影";
+            if (AwaitingRelease) return "松开 R，再录下一段";
             if (Aiming) return "按住 R，录 3 秒";
             return flow.Chapter == D22BridgeBlockout.SceneName ? "顺着电波找桥" : "顺着电波找声音";
         }
 
         public void Bind(D22GameFlow host) => flow = host;
 
-        bool InField => flow != null && (flow.Chapter == "D22_RecordShop" || flow.Chapter == "D22_Hutong" || flow.Chapter == "D22_Bootstrap" || flow.Chapter == "D22_LiveScan" || flow.Chapter == D22BridgeBlockout.SceneName);
+        bool InField => flow != null && (flow.Chapter == "D22_RecordShop" || flow.Chapter == "D22_Hutong" || flow.Chapter == D22Bootstrap.SceneName || flow.Chapter == D22BridgeBlockout.SceneName);
 
         public void OnChapter(string scene)
         {
@@ -85,6 +93,7 @@ namespace D22
             Record01 = 0f;
             Aiming = false;
             aimId = null;
+            AwaitingRelease = false;
             capturedFlash = 0f;
             signals.Clear();
             if (figures) Destroy(figures);
@@ -92,7 +101,6 @@ namespace D22
             ApplySight();
             if (scene == "D22_RecordShop") BuildShopFigures();
             else if (scene == "D22_Hutong") BuildHutongFigures();
-            else if (scene == "D22_LiveScan") BuildLivehouseFigures(new Vector3(-3.1f, .7f, -15.6f), new Vector3(-1.1f, .95f, -16.4f), new Vector3(1.1f, .7f, -15.6f), null);
             else if (scene == D22BridgeBlockout.SceneName) BindBridge();
             ShowRecorder(InField);
         }
@@ -140,6 +148,11 @@ namespace D22
             var go = new GameObject(id + " Signal");
             go.transform.SetParent(body.transform, false);
             go.transform.localPosition = new Vector3(0f, beaconHeight, 0f);
+            if (id == "scissors" || id == "cricket" || id == "drink")
+            {
+                var model = body.GetComponentInChildren<MeshRenderer>(true);
+                if (model) go.transform.position = model.bounds.center;
+            }
             source.beacon = go.transform;
             source.rings = new LineRenderer[3];
             source.phase = new float[3];
@@ -152,6 +165,12 @@ namespace D22
                 line.useWorldSpace = false;
                 line.loop = true;
                 line.positionCount = Segments;
+                // Build the circle once. Animate its transform instead of rebuilding every point.
+                for (int p = 0; p < Segments; p++)
+                {
+                    float a = p / (float)Segments * Mathf.PI * 2f;
+                    line.SetPosition(p, new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a)));
+                }
                 line.widthMultiplier = 0.02f;
                 line.numCapVertices = 2;
                 line.shadowCastingMode = ShadowCastingMode.Off;
@@ -169,23 +188,31 @@ namespace D22
             source.voice.rolloffMode = AudioRolloffMode.Linear;
             source.voice.minDistance = 0.6f;
             source.voice.maxDistance = hearRange;
-            source.voice.volume = 0.9f;
+            source.voice.volume = id == "drink" ? D22GameFlow.ReferenceLevel * 2.5f : .9f;
+            if (!source.recorded && (flow.Shop || flow.Field))
+                source.cloud = D22SoundCloud.Attach(body,id,source.voice,flow);
             signals.Add(source);
             ApplySight();
         }
 
         void Update()
         {
-            AnimateRings();
             TickRecord();
+            foreach (var source in signals)
+                if (source.cloud) source.cloud.UpdateTake(source.id == aimId ? Record01 : 0);
+            AnimateRings();
+            if (Active && shadowGrade && !D22GameFlow.InputBlocked)
+                shadowGrade.weight = Mathf.MoveTowards(shadowGrade.weight, ShadowWeight(), .45f*Time.deltaTime);
             if (capturedFlash > 0f) capturedFlash -= Time.deltaTime;
         }
 
         void LateUpdate()
         {
-            if (!recorder || !recorder.activeSelf || !Camera.main) return;
-            Transform cam = Camera.main.transform;
-            recorder.transform.SetPositionAndRotation(cam.TransformPoint(0.24f, -0.18f, 0.48f), cam.rotation);
+            if (!recorder || !InField) return;
+            var cam = Camera.main;
+            bool visible = cam && !D22GameFlow.InputBlocked && !flow.Loading;
+            if (recorder.gameObject.activeSelf != visible) recorder.gameObject.SetActive(visible);
+            if (visible) recorder.Pose(cam, Record01, Aiming, flow.ReducedMotion);
         }
 
         void OnGUI()
@@ -198,8 +225,6 @@ namespace D22
                 foreach (var source in signals)
                     if (source.beacon && !source.recorded) DrawBeaconMarker(Camera.main, source.beacon);
             }
-            if (Record01 > 0.001f && Aiming) DrawRec();
-            else if (capturedFlash > 0f) DrawCaptured();
             GUI.matrix = matrix;
         }
 
@@ -210,12 +235,16 @@ namespace D22
             figures = new GameObject("Phantom Figures");
             figures.transform.SetParent(shop.transform, true);
             Vector3 boss = shop.shopkeeper.position;
-            Figure("Boss", boss, 1.72f, false, new Color(0.07f, 0.045f, 0.04f, 0.94f), 200f);
-            Figure("Customer", boss + new Vector3(-1.35f, 0f, -1.9f), 1.62f, false, new Color(0.02f, 0.02f, 0.028f, 0.92f), 24f);
-            Figure("Customer Sitting", boss + new Vector3(2.06f, -0.19f, -1.47f), 1.55f, true, new Color(0.025f, 0.02f, 0.03f, 0.92f), 90f);
+            // Figure takes a head anchor. Place standing feet on the floor, clear of
+            // the west racks (x <= -1.79), counter and the keeper's later position.
+            Vector3 Standing(float dx, float dz, float height) =>
+                new Vector3(boss.x+dx, height-.18f, boss.z+dz);
+            Figure("Boss", Standing(0,.16f,1.72f), 1.72f, false, new Color(0.07f, 0.045f, 0.04f, 0.94f), 200f, D22EchoActor.Role.Keeper);
+            Figure("Customer", Standing(-.64f,-2.55f,1.62f), 1.62f, false, new Color(0.02f, 0.02f, 0.028f, 0.92f), -78f);
+            Figure("Customer Sitting", boss + new Vector3(2.06f, -0.19f, -1.47f), 1.55f, true, new Color(.07f,.045f,.04f), 90f, D22EchoActor.Role.Keeper);
             ShopBoss = figures.transform.Find("Boss");
             ShopListener = figures.transform.Find("Customer Sitting");
-            Figure("Customer Far", boss + new Vector3(0.85f, 0f, -3.05f), 1.58f, false, new Color(0.015f, 0.016f, 0.02f, 0.9f), -30f);
+            Figure("Customer Far", Standing(.85f,-3.26f,1.58f), 1.58f, false, new Color(0.015f, 0.016f, 0.02f, 0.9f), 164f);
             figures.SetActive(false);
         }
 
@@ -227,10 +256,20 @@ namespace D22
             figures.transform.SetParent(hutong.transform, true);
             Vector3 cricket = Grounded(hutong.cricketMark);
             Vector3 stone = Grounded(hutong.grindMark);
-            Figure("Resident", cricket + new Vector3(1.2f, 1.55f, 0.4f), 1.68f, false, new Color(0.05f, 0.04f, 0.045f, 0.92f), 40f);
-            Figure("Resident Sitting", stone + new Vector3(-0.9f, 1.35f, 0.5f), 1.55f, true, new Color(0.03f, 0.025f, 0.03f, 0.92f), -20f);
+            // The right wall steps in to x=1 at door 16. Keep both residents
+            // on the lane side and anchor their shoes to the paving.
+            void ResidentAt(string name, float x, float z, float height, Color tint, float yaw)
+            {
+                var feet = new Vector3(x,0,z);
+                if (Physics.Raycast(feet + Vector3.up*.4f,Vector3.down,out var hit,.8f,
+                    Physics.DefaultRaycastLayers,QueryTriggerInteraction.Ignore) && hit.normal.y > .8f)
+                    feet.y = hit.point.y;
+                Figure(name,feet + Vector3.up*(height-.18f),height,false,tint,yaw);
+            }
+            ResidentAt("Resident",cricket.x+.58f,cricket.z+.4f,1.68f,new Color(.05f,.04f,.045f,.92f),40f);
+            Figure("Resident Sitting", stone + new Vector3(-0.9f, 1.35f, 0.5f), 1.55f, true, new Color(.058f,.065f,.083f), 12f, D22EchoActor.Role.Xiaoman);
             Resident = figures.transform.Find("Resident Sitting");
-            Figure("Resident Far", Vector3.Lerp(cricket, stone, 0.45f) + new Vector3(0.4f, 1.6f, -1.6f), 1.62f, false, new Color(0.02f, 0.02f, 0.028f, 0.9f), 110f);
+            ResidentAt("Resident Far",.39f,5.25f,1.62f,new Color(.02f,.02f,.028f,.9f),83f);
             figures.SetActive(false);
         }
 
@@ -238,14 +277,21 @@ namespace D22
         {
             figures = new GameObject("Phantom Figures");
             if (parent) figures.transform.SetParent(parent, true);
-            float facing = parent ? 180 : 0;
-            Figure("Drummer", drum, 1.72f, false, new Color(.065f,.045f,.045f,.94f), facing);
+            const float facing = 180;
+            Figure("Drummer", drum, 1.72f, false, new Color(.065f,.045f,.045f,.94f), facing, D22EchoActor.Role.Drummer);
             Drummer = figures.transform.Find("Drummer");
-            Figure("Drum echo", new Vector3(drum.x,1.55f,drum.z + (parent ? .6f : -.6f)), 1.62f, true, new Color(.04f,.03f,.04f,.94f), facing);
+            // D22_StageProps puts the kit at z=5.46 on a 28 cm riser.
+            // The recording target is downstage at z=3.9, within reach from the floor.
+            var seat = new Vector3(drum.x,1.61f,6.04f);
+            Figure("Drum echo", seat, 1.62f, true, new Color(.04f,.03f,.04f,.94f), facing, D22EchoActor.Role.OnKit);
             DrumEcho = figures.transform.Find("Drum echo");
             DrumEcho.gameObject.SetActive(false);
-            Figure("Player Sitting", new Vector3(guitar.x + 0.2f, 1.4f, guitar.z + 1.8f), 1.58f, true, new Color(0.03f, 0.025f, 0.03f, 0.92f), 10f);
-            Figure("Player Far", new Vector3(bass.x + 1.3f, 1.62f, bass.z + 1.1f), 1.66f, false, new Color(0.02f, 0.02f, 0.03f, 0.9f), -30f);
+            Vector3 offset = Vector3.forward*.64f;
+            const float platform = .28f;
+            Figure("Guitarist", new Vector3(guitar.x+.32f,1.5f+platform,guitar.z)+offset, 1.68f, false,
+                new Color(.033f,.022f,.026f), facing+20);
+            Figure("Bassist", new Vector3(bass.x+.08f,1.48f+platform,bass.z)+offset, 1.66f, false,
+                new Color(.02f,.02f,.03f), facing-23);
             figures.SetActive(false);
         }
 
@@ -253,6 +299,22 @@ namespace D22
         {
             var root = new GameObject(id);
             root.transform.position = pos;
+            if (flow.Chapter == D22Bootstrap.SceneName)
+            {
+                if (id == "bass")
+                {
+                    if (!bassMesh) bassMesh = D22EchoActor.BassMesh();
+                    if (!bassFinish) bassFinish = new Material(Shader.Find("D22/Echo"));
+                    var instrument = new GameObject("Bass");
+                    instrument.transform.SetParent(root.transform,false);
+                    instrument.transform.localPosition = new Vector3(-.045f,.055f,.36f);
+                    instrument.transform.localRotation = Quaternion.Euler(0,-20,-62);
+                    instrument.AddComponent<MeshFilter>().sharedMesh = bassMesh;
+                    instrument.AddComponent<MeshRenderer>().sharedMaterial = bassFinish;
+                }
+                // The authored kit and guitar only need spatial emitters.
+                return root;
+            }
             if (id == "drums")
             {
                 Prop(root.transform, PrimitiveType.Cylinder, new Vector3(0f, 0.28f, 0.15f), new Vector3(0.7f, 0.28f, 0.7f), Quaternion.identity, new Color(0.12f, 0.07f, 0.05f, 1f));
@@ -291,75 +353,56 @@ namespace D22
 
         static Vector3 Grounded(Vector3 mark) => new Vector3(mark.x, 0f, mark.z);
 
-        void Figure(string name, Vector3 head, float height, bool sitting, Color color, float yaw)
+        void Figure(string name, Vector3 head, float height, bool sitting, Color color, float yaw,
+                    D22EchoActor.Role role = D22EchoActor.Role.Guest)
         {
             float bodyHeight = sitting ? height * 0.58f : height;
             var root = new GameObject(name);
             root.transform.SetParent(figures.transform, true);
             root.transform.SetPositionAndRotation(head - Vector3.up * (bodyHeight - 0.18f), Quaternion.Euler(0f, yaw, 0f));
-            var mat = ShadeMaterial(color);
-            var body = GameObject.CreatePrimitive(PrimitiveType.Capsule);
-            body.name = "Body";
-            body.transform.SetParent(root.transform, false);
-            body.transform.localPosition = new Vector3(0f, bodyHeight * 0.42f, 0f);
-            body.transform.localScale = new Vector3(0.34f, bodyHeight * 0.36f, 0.28f);
-            Strip(body, mat);
-            var skull = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            skull.name = "Head";
-            skull.transform.SetParent(root.transform, false);
-            skull.transform.localPosition = new Vector3(0f, bodyHeight * 0.86f, 0.02f);
-            skull.transform.localScale = Vector3.one * 0.22f;
-            Strip(skull, mat);
-            if (!sitting) return;
-            var stool = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            stool.name = "Stool";
-            stool.transform.SetParent(root.transform, false);
-            stool.transform.localPosition = new Vector3(0f, 0.08f, 0f);
-            stool.transform.localScale = new Vector3(0.42f, 0.08f, 0.42f);
-            Strip(stool, mat);
-        }
-
-        static void Strip(GameObject go, Material mat)
-        {
-            var collider = go.GetComponent<Collider>();
-            if (collider) DestroyImmediate(collider);
-            var renderer = go.GetComponent<Renderer>();
-            renderer.sharedMaterial = mat;
-            renderer.shadowCastingMode = ShadowCastingMode.Off;
-            renderer.receiveShadows = false;
+            root.AddComponent<D22EchoActor>().Build(role, sitting, height, color);
         }
 
         void AnimateRings()
         {
-            if (!Active) return;
+            if (!Active || D22GameFlow.InputBlocked) return;
+            var camera = Camera.main;
+            if (!camera) return;
             foreach (var source in signals)
             {
-                if (source.recorded || source.rings == null) continue;
+                if (source.recorded || !source.beacon || source.rings == null) continue;
+                float distance = Vector3.Distance(camera.transform.position, source.beacon.position);
+                float take = aimId == source.id ? Record01 : 0;
+                float reach = Mathf.Clamp(distance * .19f, .14f, 1.45f) * (1f - .72f * take);
+                var scale = source.beacon.lossyScale;
+                float sx = 1f / Mathf.Max(.001f, Mathf.Abs(scale.x));
+                float sz = 1f / Mathf.Max(.001f, Mathf.Abs(scale.z));
                 for (int i = 0; i < source.rings.Length; i++)
                 {
                     var line = source.rings[i];
                     if (!line) continue;
                     source.phase[i] = Mathf.Repeat(source.phase[i] + Time.deltaTime * 0.33f, 1f);
                     float u = source.phase[i];
-                    float radius = Mathf.Lerp(0.06f, 1.45f, u);
-                    float alpha = (1f - u) * 0.9f;
-                    var color = new Color(0.72f, 0.93f, 1f, alpha);
+                    float radius = Mathf.Lerp(.035f, reach, u);
+                    line.transform.localScale = new Vector3(radius * sx, 1, radius * sz);
+                    line.widthMultiplier = Mathf.Clamp(distance * .004f, .006f, .025f);
+                    // D22/Signal treats alpha below .01 as a missing vertex colour.
+                    float alpha = Mathf.Max(.011f, Mathf.Sin(u * Mathf.PI) * .82f);
+                    var color = new Color(.52f + .4f * take, .93f, 1f, alpha);
                     line.startColor = color;
                     line.endColor = color;
-                    for (int p = 0; p < Segments; p++)
-                    {
-                        float a = p / (float)Segments * Mathf.PI * 2f;
-                        line.SetPosition(p, new Vector3(Mathf.Cos(a) * radius, 0f, Mathf.Sin(a) * radius));
-                    }
                 }
             }
         }
 
         void TickRecord()
         {
+            bool holding = Keyboard.current != null && Keyboard.current.rKey.isPressed;
+            if (!holding) AwaitingRelease = false;
             Aiming = false;
             if (!Active || D22GameFlow.InputBlocked || !Camera.main)
             {
+                if (holding && Record01 > 0) AwaitingRelease = true;
                 Record01 = 0f;
                 aimId = null;
                 if (D22GameFlow.InputBlocked)
@@ -370,37 +413,47 @@ namespace D22
                 return;
             }
             Transform cam = Camera.main.transform;
+            bool locked = holding && Record01 > 0;
             Signal best = null;
+            float bestDot = -1;
             float bestDist = float.MaxValue;
             foreach (var source in signals)
             {
                 if (source.recorded || !source.beacon) continue;
                 // A dialogue or open note pauses the signal without changing sight.
-                if (source.voice)
-                {
-                    if (!source.voice.isPlaying) SyncSourceVoice(source, true);
-                    if (source.id == "drink") source.voice.volume = Mathf.Min(.9f, flow.Volume * 2.5f);
-                }
+                if (source.voice && !source.voice.isPlaying) SyncSourceVoice(source, true);
+                if (AwaitingRelease || (locked && source.id != aimId)) continue;
                 Vector3 to = source.beacon.position - cam.position;
                 float dist = to.magnitude;
                 if (dist < 0.2f || dist > source.aimRange) continue;
-                if (Vector3.Dot(cam.forward, to / dist) <= 0.78f) continue;
-                if (dist >= bestDist) continue;
+                float dot = Vector3.Dot(cam.forward, to / dist);
+                // A moving flock needs a wider cone than adjacent instruments.
+                float threshold = source.id == "pigeon" ? .78f : locked ? .92f : .95f;
+                if (dot < threshold || dot < bestDot || (dot == bestDot && dist >= bestDist)) continue;
                 best = source;
+                bestDot = dot;
                 bestDist = dist;
             }
             if (best == null || best.id != aimId)
             {
+                if (locked) AwaitingRelease = true;
                 Record01 = 0f;
                 aimId = best != null ? best.id : null;
             }
             Aiming = best != null;
             if (!Aiming) return;
-            bool holding = Keyboard.current != null && Keyboard.current.rKey.isPressed;
             Record01 = holding ? Mathf.Min(1f, Record01 + Time.deltaTime / RecordSeconds) : 0f;
             if (Record01 < 1f) return;
             best.recorded = true;
-            Record01 = 1f;
+            if (best.cloud)
+            {
+                best.cloud.Finish();
+                best.cloud = null;
+            }
+            AwaitingRelease = true;
+            Aiming = false;
+            Record01 = 0;
+            capturedName = SignalName(best.id);
             capturedFlash = 1.6f;
             aimId = null;
             if (best.id == "bridge") Active = false;
@@ -410,34 +463,13 @@ namespace D22
 
         void ShowRecorder(bool on)
         {
-            if (on && !recorder) recorder = BuildRecorder();
-            if (recorder) recorder.SetActive(on);
-        }
-
-        GameObject BuildRecorder()
-        {
-            var root = new GameObject("Field Recorder");
-            var mat = ShadeMaterial(new Color(0.12f, 0.12f, 0.13f, 1f));
-            var red = ShadeMaterial(new Color(0.75f, 0.12f, 0.1f, 1f));
-            var body = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            body.transform.SetParent(root.transform, false);
-            body.transform.localRotation = Quaternion.Euler(80f, 0f, 0f);
-            body.transform.localScale = new Vector3(0.045f, 0.09f, 0.045f);
-            Strip(body, mat);
-            var band = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            band.transform.SetParent(root.transform, false);
-            band.transform.localPosition = new Vector3(0f, 0.01f, 0.02f);
-            band.transform.localRotation = Quaternion.Euler(80f, 0f, 0f);
-            band.transform.localScale = new Vector3(0.05f, 0.012f, 0.05f);
-            Strip(band, red);
-            var mic = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            mic.transform.SetParent(root.transform, false);
-            mic.transform.localPosition = new Vector3(0f, 0.02f, 0.1f);
-            mic.transform.localScale = Vector3.one * 0.045f;
-            Strip(mic, mat);
-            root.transform.SetParent(transform, false);
-            root.SetActive(false);
-            return root;
+            if (on && !recorder)
+            {
+                recorder = new GameObject("Field Recorder").AddComponent<D22Recorder>();
+                recorder.transform.SetParent(transform,false);
+                recorder.Build();
+            }
+            if (recorder) recorder.gameObject.SetActive(false);
         }
 
         void DrawBeaconMarker(Camera cam, Transform beacon)
@@ -471,44 +503,18 @@ namespace D22
             GUI.color = old;
         }
 
-        void DrawRec()
+        internal static string SignalName(string id) => id switch
         {
-            float seconds = Record01 * RecordSeconds;
-            var style = new GUIStyle(GUI.skin.label)
-            {
-                fontSize = 22,
-                alignment = TextAnchor.MiddleLeft,
-                normal = { textColor = Color.white }
-            };
-            float x = Screen.width * 0.5f - 70f;
-            float y = Screen.height * 0.5f + 28f;
-            GUI.color = new Color(0.9f, 0.15f, 0.12f, 0.95f);
-            GUI.DrawTexture(new Rect(x, y + 6f, 14f, 14f), Texture2D.whiteTexture);
-            GUI.color = Color.white;
-            GUI.Label(new Rect(x + 22f, y, 180f, 28f), "REC  " + seconds.ToString("0.0") + " / 3", style);
-            GUI.color = new Color(1f, 1f, 1f, 0.35f);
-            GUI.DrawTexture(new Rect(x, y + 34f, 160f, 3f), Texture2D.whiteTexture);
-            GUI.color = new Color(0.9f, 0.2f, 0.15f, 0.95f);
-            GUI.DrawTexture(new Rect(x, y + 34f, 160f * Record01, 3f), Texture2D.whiteTexture);
-            GUI.color = Color.white;
-        }
-
-        void DrawCaptured()
-        {
-            var style = new GUIStyle(GUI.skin.label)
-            {
-                fontSize = 22,
-                alignment = TextAnchor.MiddleCenter,
-                normal = { textColor = new Color(0.85f, 0.95f, 1f, Mathf.Clamp01(capturedFlash)) }
-            };
-            GUI.Label(new Rect(0f, Screen.height * 0.5f + 24f, Screen.width, 32f), "已录下", style);
-        }
+            "drink" => "倒酒声", "scissors" => "磨刀声", "pigeon" => "鸽哨",
+            "bridge" => "桥", _ => D22Abilities.Info(id)?.title ?? id
+        };
 
         Material ShadeMaterial(Color color)
         {
-            if (!shade) shade = NewMaterial();
-            var mat = new Material(shade);
+            if (shades.TryGetValue(color, out var mat)) return mat;
+            mat = NewMaterial();
             mat.SetColor("_Color", color);
+            shades.Add(color, mat);
             return mat;
         }
 
@@ -549,11 +555,19 @@ namespace D22
             return ringTex;
         }
 
+        // Each completed take lets a little more of the original colour through.
+        float ShadowWeight()
+        {
+            var wish = flow.Shop ? flow.ShopWish : flow.Field ? flow.Field.Progress : null;
+            return 1 - .54f * (wish?.RecordedFraction ?? 0);
+        }
+
         void ApplySight()
         {
             EnsureGrade();
             bool here = Active && InField;
-            shadowGrade.weight = here ? 1f : 0f;
+            if (!here) shadowGrade.weight = 0;
+            else if (shadowGrade.weight == 0) shadowGrade.weight = ShadowWeight();
             if (figures) figures.SetActive(here);
             foreach (var source in signals)
             {
@@ -561,6 +575,7 @@ namespace D22
                 bool waves = here && !source.recorded;
                 if (source.body) source.body.SetActive(shown);
                 if (source.beacon) source.beacon.gameObject.SetActive(waves);
+                if (source.cloud) source.cloud.Sight(waves);
                 SyncSourceVoice(source, waves);
             }
             flow?.SetShadowMusic(here);
@@ -604,6 +619,10 @@ namespace D22
 
         void OnDestroy()
         {
+            foreach (var material in shades.Values) Destroy(material);
+            if (bassMesh) Destroy(bassMesh);
+            if (bassFinish) Destroy(bassFinish);
+            if (signal) Destroy(signal);
             if (ringTex) Destroy(ringTex);
             if (shadowProfile) Destroy(shadowProfile);
         }

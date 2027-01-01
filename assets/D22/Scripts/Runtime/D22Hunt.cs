@@ -129,7 +129,7 @@ namespace D22
             pigeonHome = hutong ? hutong.pigeonMark : new Vector3(0, 2.7f, -5.8f);
             pigeonMark = Make(D22MarkKind.Pigeons, pigeonHome, 3.2f);
             D22HutongProps props = null;
-            var propSets = UnityEngine.Object.FindObjectsByType<D22HutongProps>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+            var propSets = UnityEngine.Object.FindObjectsByType<D22HutongProps>(FindObjectsInactive.Include);
             foreach (var candidate in propSets)
             {
                 if (FindNamed(candidate.transform, "Cricket") || candidate.GetComponentInChildren<D22PigeonFlock>(true))

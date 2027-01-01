@@ -10,6 +10,19 @@ namespace D22
         public float speed = 1.2f;
         private float yaw = 180, pitch;
 
+        // Keep the scan's optical centre to avoid exposing holes behind the crowd.
+        public void FrameAudience(int seat)
+        {
+            if (seat != 0 && seat != 1) return;
+            var camera = GetComponent<Camera>();
+            bool front = seat == 0;
+            float vertical = front ? 27f : 44f;
+            float horizontal = Camera.VerticalToHorizontalFieldOfView(vertical, 16f / 9f);
+            camera.fieldOfView = Camera.HorizontalToVerticalFieldOfView(horizontal, Mathf.Max(16f / 9f, camera.aspect));
+            pitch = front ? -9.5f : -5.5f;
+            transform.localRotation = Quaternion.Euler(pitch, yaw, 0);
+        }
+
         void Update()
         {
             if (D22GameFlow.InputBlocked)

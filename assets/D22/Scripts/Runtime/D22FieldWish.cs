@@ -10,7 +10,7 @@ namespace D22
         D22Wish Progress { get; }
         string Title { get; }
         string Request { get; }
-        string Recordings { get; }
+        void ToggleNote();
         string Next { get; }
         string Subtitle { get; }
         bool Note { get; }
@@ -36,12 +36,18 @@ namespace D22
         protected D22Journey journey;
         D22EchoDialogue dialogue;
         readonly Queue<(float delay, Action play)> beats = new();
-        readonly List<Material> materials = new();
+        readonly Dictionary<Color, Material> materials = new();
+        readonly Dictionary<string, Light> lights = new();
         float remaining, subtitleLife;
         public D22Wish Progress { get; private set; }
         public abstract string Title { get; }
         public abstract string Request { get; }
-        public abstract string Recordings { get; }
+        public void ToggleNote()
+        {
+            if (Talking || (!Note && D22GameFlow.InputBlocked)) return;
+            Note = !Note;
+            flow.WishModal(Note);
+        }
         public abstract string Next { get; }
         public string Subtitle { get; private set; }
         public bool Note { get; private set; }
@@ -66,7 +72,35 @@ namespace D22
         protected virtual void Animate() { }
         public virtual void Recorded(string id)
         {
-            if (Progress.Record(id) && Progress.Phase == WishPhase.Ready) Say(Next, 4f);
+            if (!Progress.Record(id)) return;
+            if (lights.TryGetValue(id, out var light)) StartCoroutine(Rise(light));
+            if (Progress.Phase == WishPhase.Ready) Say(Next, 4f);
+        }
+
+        protected Light MemoryLight(string id, Vector3 position, Color color, float power, float range)
+        {
+            var light = Group("Restored " + id, position).gameObject.AddComponent<Light>();
+            light.type = LightType.Point;
+            light.shadows = LightShadows.None;
+            light.range = range;
+            light.color = color;
+            light.intensity = power;
+            light.enabled = Progress.Recorded(id);
+            lights.Add(id, light);
+            return light;
+        }
+
+        static System.Collections.IEnumerator Rise(Light light)
+        {
+            float power = light.intensity;
+            light.enabled = true;
+            for (float t = 0; t < 1;)
+            {
+                if (!D22GameFlow.InputBlocked) t = Mathf.Min(1, t + Time.deltaTime / 1.35f);
+                light.intensity = power * Mathf.SmoothStep(0, 1, t*2) * (1 + .32f*Mathf.Sin(t*Mathf.PI));
+                yield return null;
+            }
+            light.intensity = power;
         }
 
         protected void Talk(string first)
@@ -110,7 +144,7 @@ namespace D22
             }
             if (Note || (tab && !D22GameFlow.InputBlocked))
             {
-                if (tab || esc) { Note = !Note; flow.WishModal(Note); }
+                if (tab || esc) ToggleNote();
                 return true;
             }
             return false;
@@ -155,14 +189,6 @@ namespace D22
         protected static float Aim(Camera camera, Vector3 pos) =>
             Vector3.Dot(camera.transform.forward, (pos - camera.transform.position).normalized);
 
-        protected string Sounds(params (string id, string label)[] sounds)
-        {
-            var labels = new List<string>();
-            foreach (var item in sounds)
-                if (Progress.Recorded(item.id)) labels.Add(item.label);
-            return labels.Count > 0 ? string.Join(" · ", labels) : "等待录音";
-        }
-
         protected Transform Group(string label, Vector3 pos)
         {
             var root = new GameObject(label).transform;
@@ -180,9 +206,12 @@ namespace D22
             var collider = obj.GetComponent<Collider>();
             collider.enabled = false;
             Destroy(collider);
-            var mat = new Material(Shader.Find("D22/Signal"));
-            mat.SetColor("_Color", tint);
-            materials.Add(mat);
+            if (!materials.TryGetValue(tint, out var mat))
+            {
+                mat = new Material(Shader.Find("D22/Signal"));
+                mat.SetColor("_Color", tint);
+                materials.Add(tint, mat);
+            }
             obj.GetComponent<Renderer>().sharedMaterial = mat;
             return obj.transform;
         }
@@ -196,7 +225,7 @@ namespace D22
             source.rolloffMode = AudioRolloffMode.Linear;
             source.minDistance = 1.8f;
             source.maxDistance = 14;
-            source.volume = flow.Volume;
+            source.volume = D22GameFlow.ReferenceLevel;
             source.pitch = pitch;
             source.loop = loop;
             source.PlayDelayed(delay);
@@ -206,7 +235,7 @@ namespace D22
 
         protected virtual void OnDestroy()
         {
-            foreach (var material in materials) Destroy(material);
+            foreach (var material in materials.Values) Destroy(material);
         }
     }
 }

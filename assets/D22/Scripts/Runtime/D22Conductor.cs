@@ -11,6 +11,7 @@ namespace D22
         static readonly float TurnSeconds = 4f * (60f / Bpm);
 
         public bool Running { get; private set; }
+        public float SecondsLeft => Mathf.Max(0, Turns - turn - turnT) * TurnSeconds;
         public float Angle { get; private set; }
         public float Near { get; private set; }
         public float Flash { get; private set; }

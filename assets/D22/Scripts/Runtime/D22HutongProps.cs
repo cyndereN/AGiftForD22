@@ -6,7 +6,18 @@ namespace D22
     {
         bool seated;
 
-        public void Show() => gameObject.SetActive(true);
+        public void Show()
+        {
+            gameObject.SetActive(true);
+            // A wall-mounted stone should sit below eye height and leave the
+            // path to the bench clear. The OBJ pivot is below its visible face.
+            var stone = transform.Find("Whetstone");
+            if (!stone) return;
+            var model = stone.GetComponentInChildren<MeshRenderer>(true);
+            if (!model) return;
+            stone.localScale = Vector3.one*.55f;
+            stone.position += new Vector3(1.72f,1.12f,12.5f) - model.bounds.center;
+        }
 
         void OnEnable() => seated = false;
 
@@ -38,15 +49,13 @@ namespace D22
                 found = true;
             }
             if (!found) return;
-            var renderers = cricket.GetComponentsInChildren<Renderer>();
-            if (renderers.Length == 0)
+            var model = cricket.GetComponentInChildren<MeshRenderer>(true);
+            if (!model)
             {
                 cricket.position = new Vector3(cricket.position.x, ground, cricket.position.z);
                 return;
             }
-            var bounds = renderers[0].bounds;
-            for (int i = 1; i < renderers.Length; i++) bounds.Encapsulate(renderers[i].bounds);
-            cricket.position += Vector3.up * (ground - bounds.min.y + .02f);
+            cricket.position += Vector3.up * (ground - model.bounds.min.y + .02f);
         }
     }
 }

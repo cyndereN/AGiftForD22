@@ -4,6 +4,47 @@ namespace D22
 {
     public static class D22Sfx
     {
+        public static AudioClip SlidingWindow()
+        {
+            const int rate = 44100;
+            var data = new float[(int)(rate*.72f)];
+            var random = new System.Random(23);
+            float wood = 0, last = 0;
+            for (int i=0; i<data.Length; i++)
+            {
+                float t = i/(float)rate;
+                float grain = (float)random.NextDouble()*2 - 1;
+                wood += .18f * (grain-wood);
+                last += .045f * (wood-last);
+                float travel = Mathf.Sin(Mathf.PI*i/data.Length);
+                float friction = (.65f+.2f*Mathf.Sin(81*t)+.15f*Mathf.Sin(57*t*t)) * travel;
+                float stop = Mathf.Max(0,t-.61f);
+                data[i] = (wood-last)*friction*1.5f + .46f*Mathf.Sin(stop*932)*Mathf.Exp(-62*stop);
+            }
+            return Clip("Wooden window",data,rate);
+        }
+
+        public static AudioClip Chinaware()
+        {
+            const int rate = 44100;
+            var data = new float[rate];
+            void Clink(float delay, float level, float pitch)
+            {
+                int start = (int)(delay*rate);
+                for (int i=start;i<data.Length;i++)
+                {
+                    float t = (i-start)/(float)rate;
+                    float p = t*pitch*2*Mathf.PI;
+                    float ceramic = Mathf.Sin(1467*p)+.54f*Mathf.Sin(3161*p)+.28f*Mathf.Sin(4820*p);
+                    data[i] += level*ceramic*Mathf.Exp(-18*t)*Mathf.Min(1,t*1300);
+                }
+            }
+            Clink(0,.29f,1);
+            Clink(.061f,.12f,1.01f);
+            Clink(.347f,.24f,.81f);
+            return Clip("Bowls",data,rate);
+        }
+
         public static AudioClip Touch()
         {
             const int rate = 44100;

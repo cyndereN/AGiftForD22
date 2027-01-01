@@ -134,7 +134,7 @@ namespace D22.Editor
             var data=JObject.Parse(File.ReadAllText(Art+"/Data/recordshop-v4-export.json"));
             var layout=JObject.Parse(File.ReadAllText(Art+"/Data/layout.json"));
             var errors=new JArray();var renderers=root.GetComponentsInChildren<Renderer>();
-            foreach(var t in Object.FindObjectsByType<Transform>(FindObjectsSortMode.None))
+            foreach(var t in Object.FindObjectsByType<Transform>())
                 if(GameObjectUtility.GetMonoBehavioursWithMissingScriptCount(t.gameObject)>0)errors.Add("Missing script: "+t.name);
             foreach(var r in renderers)
             {

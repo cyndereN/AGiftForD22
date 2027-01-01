@@ -26,15 +26,22 @@ namespace D22
         public D22Stage Stage { get; private set; }
         public D22Conductor Conductor { get; private set; }
         public string Chapter { get; private set; } = "D22_Menu";
-        bool IsLivehouse => Chapter == D22Bootstrap.SceneName || Chapter == "D22_LiveScan";
+        bool IsLivehouse => Chapter == D22Bootstrap.SceneName;
         public bool HasDrink { get; private set; }
         public bool Listening { get; private set; }
         public int Sips { get; private set; }
         public bool ReducedMotion { get; set; } = true;
+        // Keep the authored mix independent of the listener's final gain.
+        public const float ReferenceLevel = .35f;
         public float Volume
         {
+            get => AudioListener.volume;
+            set => AudioListener.volume = Mathf.Clamp01(value);
+        }
+        public float MusicLevel
+        {
             get => musicLevel;
-            set { musicLevel = Mathf.Clamp01(value); ApplyMusicLevel(); Abilities?.SetVolume(musicLevel); }
+            set { musicLevel = Mathf.Clamp01(value); ApplyMusicLevel(); }
         }
         public bool Loading { get; private set; }
         public bool AbilityOpen => Abilities != null && Abilities.Open;
@@ -59,7 +66,9 @@ namespace D22
         bool onFinale, heardPlaylist, playlistHeld, finaleChoice, ownFinale;
         readonly string[] performIds = new string[8];
         int performCount;
-        float musicLevel = .35f;
+        float musicLevel = ReferenceLevel;
+        float previousVolume;
+        D22Exit[] exits = Array.Empty<D22Exit>();
         float bedGain = 1f;
         float shadowBed = 1f;
         float mixerBed = 1f;
@@ -76,6 +85,7 @@ namespace D22
         {
             if (Instance) { Destroy(gameObject); return; }
             Instance = this;
+            previousVolume = AudioListener.volume;
             DontDestroyOnLoad(gameObject);
             story = JsonUtility.FromJson<D22Story>(storyAsset.text);
             D22Abilities.ApplyStory(story.abilities);
@@ -91,7 +101,7 @@ namespace D22
             reverb.reverbPreset = AudioReverbPreset.Off;
             UI = gameObject.AddComponent<D22GameUI>();
             UI.Initialize(this, uiFont, poster, cover);
-            Abilities = new D22Abilities(transform, bottlePrefab, audioSource.volume);
+            Abilities = new D22Abilities(transform, bottlePrefab, ReferenceLevel);
             Hunt = new D22Hunt(this);
             Stage = new D22Stage(this);
             Conductor = new D22Conductor();
@@ -120,7 +130,11 @@ namespace D22
 
         void OnDestroy()
         {
-            if (Instance == this) Instance = null;
+            if (Instance == this)
+            {
+                AudioListener.volume = previousVolume;
+                Instance = null;
+            }
             if (moodProfile) Destroy(moodProfile);
             Abilities?.Dispose();
         }
@@ -139,14 +153,19 @@ namespace D22
             cooldown = 0;
             Hunt?.Reset();
             Abilities.ResetProgress();
-            Dialogue(story.intro, () => UI.ShowPuzzle(() => LoadSpace("D22_RecordShop")));
+            Dialogue(story.intro, () => LoadSpace("D22_RecordShop"));
+        }
+
+        public void OpenPoster()
+        {
+            UI.ShowPuzzle(() => Dialogue(story.history, UI.ShowMenu));
         }
 
         void GrantSkipped(params string[] ids)
         {
             if (Abilities == null || UI == null) return;
             foreach (var id in ids)
-                if (Abilities.Learn(id)) UI.PlayLearnFly(id);
+                Abilities.Learn(id);
         }
 
         public void LoadSpace(string scene)
@@ -157,6 +176,11 @@ namespace D22
         public void SkipChapter()
         {
             if (Loading || UI == null || !UI.OffersLevelSkip) return;
+            if (Chapter == "D22_Performance")
+            {
+                RollCredits();
+                return;
+            }
             Conductor?.End();
             finaleChoice = false;
             ownFinale = false;
@@ -177,13 +201,8 @@ namespace D22
                     LoadSpace(D22Bootstrap.SceneName);
                     break;
                 case D22Bootstrap.SceneName:
-                case "D22_LiveScan":
                     GrantSkipped("guitar", "bass", "drums");
                     LoadSpace("D22_Performance");
-                    break;
-                case "D22_Performance":
-                    blocked = true;
-                    UI.ShowEnding("这个名字，至今仍被大家口口相传。", () => LoadSpace("D22_Menu"));
                     break;
                 default:
                     LoadSpace("D22_RecordShop");
@@ -239,6 +258,8 @@ namespace D22
             }
             else Stage?.Bind(null);
             yield return null;
+            // The livehouse exits belong to additive scenes loaded by the bootstrap.
+            exits = FindObjectsByType<D22Exit>();
             bool choosingSong = scene == "D22_Performance" && mixer != null && mixer.HasScore;
             finaleChoice = choosingSong;
             if (choosingSong)
@@ -289,14 +310,13 @@ namespace D22
             UI.ShowHUD();
         }
 
-        public void Dialogue(D22Line[] lines, Action after, string title = "D-22")
+        public void Dialogue(D22Line[] lines, Action after, string title = "D-22", bool autoAdvance = false)
         {
             if (MixerOpen) mixer.ClosePanel();
-            CloseAbility();
-            CloseHunt();
+            ClosePanels();
             D22Look.Unlock();
             blocked = true;
-            UI.ShowDialogue(title, lines, after);
+            UI.ShowDialogue(title, lines, after, autoAdvance);
         }
 
         public void ResumeHunt(string id)
@@ -332,8 +352,7 @@ namespace D22
         public void Pause()
         {
             if (Loading) return;
-            CloseAbility();
-            CloseHunt();
+            ClosePanels();
             D22Look.Unlock();
             blocked = true;
             UI.ShowPause(Resume);
@@ -341,7 +360,7 @@ namespace D22
 
         public void NoteWalk()
         {
-            if (Abilities.Learn("walk")) UI.PlayLearnFly("walk");
+            Abilities.Learn("walk");
         }
 
         public void GrantRecorded(string id)
@@ -349,7 +368,7 @@ namespace D22
             if (id == "drink") HasDrink = true;
             Hunt?.MarkHeard(id);
             bool fresh = Abilities != null && Abilities.Learn(id);
-            if (fresh && UI != null) UI.PlayLearnFly(id);
+            if (fresh && UI != null) UI.HighlightSlot(id);
             if (Shop && id == "drink") { Shop.OnRecord(); return; }
             if (Field) { Field.Recorded(id); return; }
             D22Line[] lines = id == "drink" ? story?.wine
@@ -367,12 +386,20 @@ namespace D22
 
         public bool ToggleAbility(string id)
         {
-            if (blocked || Loading || Abilities == null) return false;
-            if (id == "cricket" || id == "pigeon" || id == "scissors") return ToggleHuntAbility(id);
-            if (id == "guitar" || id == "bass" || id == "drums") return ToggleStageAbility(id);
-            if (HuntOpen || AbilityOpen || StageOpen) return false;
+            if (blocked || Loading || MixerOpen || Abilities == null || !Abilities.CanOpen(id)) return false;
+            bool hunt = id == "cricket" || id == "pigeon" || id == "scissors";
+            bool stage = id == "guitar" || id == "bass" || id == "drums";
+            string huntId = hunt ? D22Hunt.HuntId(id) : null;
+            if (Abilities.OpenId == id || (stage && Stage.Game == id) || (hunt && Hunt.Game == huntId))
+            {
+                ClosePanels();
+                return false;
+            }
+            if (hunt && Hunt.CooldownLeft(huntId) > 0) return false;
             if (id == "drink" && (!HasDrink || (Shop && !Shop.CanPour()))) return false;
-            if (!Abilities.CanOpen(id)) return false;
+            ClosePanels();
+            if (hunt) { ResumeHunt(huntId); return HuntOpen; }
+            if (stage) { ResumeStage(id); return StageOpen; }
             bool opened = Abilities.Toggle(id);
             D22Look.Unlock();
             if (opened) UI.ShowAbility();
@@ -380,32 +407,11 @@ namespace D22
             return opened;
         }
 
-        bool ToggleHuntAbility(string id)
+        void ClosePanels()
         {
-            if (!Abilities.Learned(id)) return false;
-            string huntId = D22Hunt.HuntId(id);
-            if (HuntOpen)
-            {
-                if (Hunt != null && Hunt.Game == huntId) CloseHunt();
-                return false;
-            }
-            if (AbilityOpen) CloseAbility();
-            ResumeHunt(huntId);
-            return HuntOpen;
-        }
-
-        bool ToggleStageAbility(string id)
-        {
-            if (!Abilities.Learned(id)) return false;
-            if (StageOpen)
-            {
-                if (Stage != null && Stage.Game == id) CloseStage();
-                return false;
-            }
-            if (AbilityOpen) CloseAbility();
-            if (HuntOpen) CloseHunt();
-            ResumeStage(id);
-            return StageOpen;
+            CloseAbility();
+            CloseHunt();
+            CloseStage();
         }
 
         public void CloseAbility()
@@ -446,6 +452,11 @@ namespace D22
                 Listening = !Listening;
             if (Conductor != null && Conductor.Running)
             {
+                if (Journey.Band.Did("countIn") && Conductor.SecondsLeft < 2.5f)
+                {
+                    bedGain = Mathf.SmoothStep(0, 1, Conductor.SecondsLeft / 2.5f);
+                    ApplyMusicLevel();
+                }
                 int slot = Listening ? -1 : ReadPerformKey(k);
                 if (Conductor.Tick(Time.unscaledDeltaTime, slot, out int played) )
                 {
@@ -466,24 +477,27 @@ namespace D22
                     return;
                 }
             }
-            if (UI != null && UI.InCredits) return;
+            if (UI != null && UI.InCredits)
+            {
+                if (!ownFinale && bedGain < 1f)
+                {
+                    bedGain = Mathf.MoveTowards(bedGain,1f,Time.unscaledDeltaTime);
+                    ApplyMusicLevel();
+                }
+                return;
+            }
             if (Shop && !Loading && Shop.HandleOverlay(k)) return;
             if (Field && !Loading && Field.Overlay(k)) return;
             if (k != null && k.escapeKey.wasPressedThisFrame)
             {
+                if (UI.Paused) { Resume(); return; }
                 if (MixerOpen && !blocked) { mixer.ClosePanel(); return; }
-                if (StageOpen && !blocked) { CloseStage(); return; }
-                if (HuntOpen && !blocked) { CloseHunt(); return; }
-                if (AbilityOpen && !blocked) { CloseAbility(); return; }
+                if (!blocked && (StageOpen || HuntOpen || AbilityOpen)) { ClosePanels(); return; }
                 if (!blocked) Pause();
             }
-            if (!blocked && !Loading && !HuntOpen && !AbilityOpen && !MixerOpen && k != null) HandleAbilityKeys(k);
-            if (Abilities != null)
-            {
-                Abilities.SetVolume(Volume);
-                Abilities.Tick(FinishPour);
-            }
-            Hunt?.Tick(Camera.main, Volume);
+            if (!blocked && !Loading && !MixerOpen && k != null) HandleAbilityKeys(k);
+            Abilities?.Tick(FinishPour);
+            Hunt?.Tick(Camera.main, ReferenceLevel);
             Stage?.Tick();
             if (blocked || Loading || AbilityOpen || HuntOpen || StageOpen || MixerOpen || !Camera.main) return;
             if (k != null && k.vKey.wasPressedThisFrame) phantom?.Toggle();
@@ -492,7 +506,7 @@ namespace D22
             if (Shop)
             {
                 Shop.Tick(camera.transform, exit);
-                UI.UpdateHUD(Shop.Hint, HasDrink, Sips, 0);
+                UI.UpdateHUD(Shop.Hint, 0);
                 if (k != null && k.eKey.wasPressedThisFrame) TryInteract();
                 return;
             }
@@ -507,7 +521,7 @@ namespace D22
                 hint = "E  " + (string.IsNullOrEmpty(exit.label) ? "出去" : ShortLabel(exit.label));
             else if (Chapter == D22BridgeBlockout.SceneName && string.IsNullOrEmpty(hint))
                 hint = phantom != null && phantom.IsRecorded("bridge") ? "走到对面" : "V 暗影";
-            UI.UpdateHUD(hint, HasDrink, Sips, Abilities != null ? Abilities.CooldownLeft : Mathf.Max(0, cooldown - Time.unscaledTime));
+            UI.UpdateHUD(hint, Abilities != null ? Abilities.CooldownLeft : Mathf.Max(0, cooldown - Time.unscaledTime));
             if (k != null && k.eKey.wasPressedThisFrame) TryInteract();
         }
 
@@ -549,7 +563,7 @@ namespace D22
                 return;
             }
             if (!exit) return;
-            if (exit.nextScene == "END") { blocked = true; UI.ShowEnding("这个名字，至今仍被大家口口相传。", () => LoadSpace("D22_Menu")); }
+            if (exit.nextScene == "END") RollCredits();
             else LoadSpace(exit.nextScene);
         }
 
@@ -557,8 +571,9 @@ namespace D22
         {
             D22Exit nearest = null;
             float distance = float.MaxValue;
-            foreach (var exit in FindObjectsByType<D22Exit>(FindObjectsSortMode.None))
+            foreach (var exit in exits)
             {
+                if (!exit || !exit.isActiveAndEnabled) continue;
                 float candidate = Vector3.Distance(position, exit.transform.position);
                 if (candidate < exit.radius && candidate < distance) { nearest = exit; distance = candidate; }
             }
@@ -574,13 +589,14 @@ namespace D22
 
         static bool InLoft(Vector3 p)
         {
-            if (Instance != null && Instance.Chapter == "D22_LiveScan")
-                return p.y > 2.5f && p.x > -5f && p.x < 5f && p.z < -5f && p.z > -24f;
             return p.y > 3.05f && p.y < 5.2f && p.x > -3.5f && p.x < 3.5f && p.z > 4f && p.z < 8.6f;
         }
 
         void OfferFinale()
         {
+            if (Journey.Band.Did("countIn") && Camera.main &&
+                Camera.main.TryGetComponent<D22ScanWalk>(out var scan))
+                scan.FrameAudience(Journey.Seat);
             if (finaleChoice && story.finaleAsk != null && story.finaleAsk.choices != null && story.finaleAsk.choices.Length >= 2)
             {
                 blocked = true;
@@ -637,9 +653,7 @@ namespace D22
         {
             Listening = Journey.Band.Did("countIn");
             blocked = true;
-            CloseAbility();
-            CloseHunt();
-            CloseStage();
+            ClosePanels();
             D22Look.Unlock();
             if (ownFinale && mixer != null && mixer.HasScore)
             {
@@ -662,22 +676,43 @@ namespace D22
             if (Journey.Band.Did("countIn"))
             {
                 mixer?.StopBed();
-                audioSource.Stop();
+                // Leave space for the closing lines without losing the song position.
+                audioSource.Pause();
                 playlistHeld = true;
                 Dialogue(story.drummerEnd, () =>
                 {
                     Journey.Band.Fulfil(Journey.Seat);
-                    Dialogue(story.studioEnd, RollCredits, "解忧录音室");
-                }, "鼓手");
+                    Dialogue(story.studioEnd, RollCredits, "解忧录音室", autoAdvance:true);
+                }, "鼓手", autoAdvance:true);
             }
-            else if (story.aftersong != null && story.aftersong.Length > 0) Dialogue(story.aftersong, RollCredits, "演唱完");
+            else if (story.aftersong != null && story.aftersong.Length > 0) Dialogue(story.aftersong, RollCredits, "演唱完", autoAdvance:true);
             else RollCredits();
         }
 
         void RollCredits()
         {
+            if (UI.InCredits || Loading) return;
             blocked = true;
+            Listening = false;
+            finaleChoice = false;
+            Conductor.End();
             D22Look.Unlock();
+            if (ownFinale && mixer.HasScore)
+            {
+                // Play the full arrangement, with no rhythm-game holes.
+                mixer.StopBed();
+                mixer.StartBed();
+            }
+            else
+            {
+                if (finaleClip && audioSource.clip == finaleClip && !audioSource.isPlaying)
+                {
+                    bedGain = 0;
+                    ApplyMusicLevel();
+                    audioSource.UnPause();
+                }
+                PlayFinale();
+            }
             UI.ShowCredits(story.credits, () => LoadSpace("D22_Menu"));
         }
 

@@ -5,23 +5,26 @@ namespace D22
     public sealed class D22LaneWish : D22FieldWish
     {
         D22HutongLighting lane;
-        Transform resident, home, neighbour, sash, feet;
+        Transform resident, home, neighbour, sash;
+        D22EchoActor xiaoman;
+        Light windowLight;
+        AudioClip slide, dishes;
         AudioSource crickets, stone;
         Vector3 previous;
-        float answering, still;
+        float still, opening;
+        bool sliding;
         bool approached;
         public Vector3 Bench => resident.position;
         public Vector3 Home => home.position;
         public Vector3 Neighbour => neighbour.position;
-        public override string Title => "02   /   再玩五分钟";
+        public override string Title => "再玩五分钟";
         public override string Request => Progress.Phase == WishPhase.Unmet
             ? "“今晚，D22 最后一场。”门上别着一张便条。"
             : "“我想再听一回我妈喊我。她叫我小满。”";
-        public override string Recordings => Sounds(("cricket","蛐蛐"), ("scissors","磨刀"), ("pigeon","鸽哨"));
         public override string Next => !journey.ReadNote ? "先看看演出门口的便条。"
             : Progress.Phase switch
             {
-                WishPhase.Unmet => "按 V，在磨刀石旁听听坐着的老太太。",
+                WishPhase.Unmet => shadow.Active ? "去磨刀石旁，按 E 听老太太说话。" : "按 V，在磨刀石旁听听坐着的老太太。",
                 WishPhase.Accepted => "到暗影里录下蛐蛐、磨刀和鸽哨。",
                 WishPhase.Ready => "回小满的板凳边，按 E 放给她听。",
                 WishPhase.Responding => "哪扇窗在喊小满？看向它按 E。也可问她再听一遍。",
@@ -32,17 +35,26 @@ namespace D22
         {
             lane = FindAnyObjectByType<D22HutongLighting>();
             resident = shadow.Resident;
-            var stool = Group("Xiaoman's bench", Bench - Vector3.up*.53f);
-            var wood = new Color(.28f,.17f,.1f);
-            Part(stool, Vector3.up*.43f, new Vector3(.42f,.07f,.85f), wood);
+            xiaoman = resident.GetComponent<D22EchoActor>();
+            MemoryLight("cricket", lane.cricketMark + new Vector3(.22f,-.49f,0), new Color(.8f,1,.47f), 1.2f, 2.5f);
+            MemoryLight("scissors", lane.grindMark + new Vector3(-.48f,.46f,.2f), new Color(1,.62f,.29f), 4f, 4.5f);
+            MemoryLight("pigeon", lane.pigeonMark + new Vector3(-1,-.42f,0), new Color(1,.54f,.26f), 7f, 6f);
+            slide = D22Sfx.SlidingWindow();
+            dishes = D22Sfx.Chinaware();
+            var stool = Group("Xiaoman's bench", Bench - Vector3.up*.53f - resident.forward*.06f);
+            stool.rotation = resident.rotation;
+            var wood = new Color(.35f,.22f,.135f);
+            var frame = new Color(.23f,.125f,.07f);
+            for (int i=-1; i<=1; i++)
+                Part(stool, new Vector3(0,.426f,.115f*i), new Vector3(.79f,.05f,.11f), wood);
+            Part(stool, Vector3.up*.18f, new Vector3(.64f,.045f,.045f), frame);
             foreach (int sign in new[]{-1,1})
-                Part(stool, new Vector3(0,.2f,sign*.32f), new Vector3(.35f,.4f,.055f), wood);
-            feet = Group("Small shoes", resident.position);
-            feet.SetParent(resident, true);
-            feet.localRotation = Quaternion.identity;
-            foreach (int side in new[]{-1,1})
-                Part(feet, new Vector3(.105f*side,-.18f,.22f), new Vector3(.11f,.105f,.23f), new Color(.23f,.045f,.034f),PrimitiveType.Sphere);
-            feet.gameObject.SetActive(false);
+            {
+                Part(stool, new Vector3(.29f*sign,.18f,0), new Vector3(.048f,.05f,.235f), frame);
+                foreach (int end in new[]{-1,1})
+                    Part(stool, new Vector3(.29f*sign,.156f,.115f*end), new Vector3(.055f,.50f,.06f), frame)
+                        .localRotation = Quaternion.Euler(-end*6,0,sign*6);
+            }
 
             // L3 and R3 glazing centres in hutong-export.json (X, depth, height).
             // Sit just outside the glass and behind the original iron grilles.
@@ -56,7 +68,7 @@ namespace D22
             {
                 home.gameObject.SetActive(true);
                 neighbour.gameObject.SetActive(true);
-                if (Progress.Fulfilled) Child();
+                if (Progress.Fulfilled) Child(true);
                 else Call();
             }
             else if (!journey.ReadNote) Say("门上好像有张便条。", 4);
@@ -82,6 +94,7 @@ namespace D22
             light.range = 3.7f;
             light.color = new Color(1,.62f,.28f);
             light.intensity = 2f;
+            if (target) windowLight = light;
             frame.gameObject.SetActive(false);
             return frame;
         }
@@ -170,29 +183,44 @@ namespace D22
                 Emit(Bench + Vector3.up*3, clips != null && clips.Length > 0 ? clips[0] : flow.pigeonClip);
                 Say("小满  这一群转过房顶，太阳就照不着我啦。");
             });
-            After(3f, () => { Progress.Act("evening"); home.gameObject.SetActive(true); Call(); });
+            After(2.65f, () => { if (crickets) crickets.Stop(); });
+            After(.6f, () => { Progress.Act("evening"); home.gameObject.SetActive(true); Call(); });
         }
 
         void Kitchen()
         {
-            Emit(Neighbour,flow.touchClip,.67f);
-            Emit(Neighbour,flow.touchClip,.81f,delay:.24f);
+            Emit(Neighbour,dishes,.86f);
         }
 
         void Call()
         {
-            answering = 3.3f;
-            Emit(Home, flow.touchClip, .52f);
-            Say("窗里  小满——",3.3f);
+            sliding = false;
+            Emit(Home, flow.touchClip, .68f);
+            Say("咔嗒。窗闩松了。", .9f);
+            After(.23f, () => {
+                opening = 0;
+                sliding = true;
+                Emit(Home, slide);
+            });
+            After(.72f, () => {
+                xiaoman.TurnToWindow();
+                Say("窗里  小满——",3.3f);
+            });
         }
 
         void Respond()
         {
             if (crickets) crickets.Stop();
-            Say("窗里  小满！洗手吃饭！");
-            After(2.1f, () => Say("小满  哎——"));
-            After(1.6f, () => { Child(); Say("童声  再玩五分钟！",3); });
-            After(2.7f, () => {
+            Emit(Home, dishes);
+            xiaoman.TurnToWindow();
+            Say("窗里  小满——回来洗手吃饭啦！");
+            After(2.1f, () => {
+                Emit(Bench, flow.touchClip, .51f);
+                Emit(Bench, flow.touchClip, .42f, delay:.24f);
+                Say("小满  哎——");
+            });
+            After(1.6f, () => { Child(false); Say("童声  再玩五分钟！",2.6f); });
+            After(4f, () => {
                 Progress.Fulfil(0);
                 Say("门里响了两下鼓棒。演出快开始了。", 4);
                 var door = FindAnyObjectByType<D22Exit>().transform.position;
@@ -201,11 +229,20 @@ namespace D22
             });
         }
 
-        void Child()
+        void Child(bool restored)
         {
-            resident.localScale = Vector3.one * .72f;
-            feet.gameObject.SetActive(true);
+            bool instant = restored || !xiaoman.isActiveAndEnabled;
+            xiaoman.BecomeChild(instant);
+            if (!instant) xiaoman.LiftHand();
             sash.localPosition = Vector3.forward*.38f;
+            windowLight.intensity = 3.1f;
+        }
+
+        protected override void OnDestroy()
+        {
+            if (slide) Destroy(slide);
+            if (dishes) Destroy(dishes);
+            base.OnDestroy();
         }
 
         protected override void Animate()
@@ -215,14 +252,13 @@ namespace D22
                 var p = Camera.main.transform.position;
                 still = (p - previous).sqrMagnitude > .00001f ? 0 : still + Time.deltaTime;
                 previous = p;
-                crickets.volume = still > .35f ? flow.Volume * .65f : 0;
+                crickets.volume = still > .35f ? D22GameFlow.ReferenceLevel * .65f : 0;
             }
-            if (feet.gameObject.activeSelf)
-                feet.localRotation = Quaternion.Euler(12*Mathf.Sin(Time.time*4),0,0);
-            else if (answering > 0)
+            if (!xiaoman.Young && (sliding ? opening < 1 : opening > 0))
             {
-                answering -= Time.deltaTime;
-                sash.localPosition = Vector3.forward * (.18f + .065f*Mathf.Sin(Time.time*6));
+                opening = Mathf.MoveTowards(opening, sliding ? 1 : 0, Time.deltaTime / (sliding ? .67f : .21f));
+                sash.localPosition = Vector3.forward * Mathf.SmoothStep(0,.32f,opening);
+                windowLight.intensity = 2 + 1.1f*opening + (sliding ? .75f*Mathf.Sin(Mathf.PI*opening) : 0);
             }
         }
     }

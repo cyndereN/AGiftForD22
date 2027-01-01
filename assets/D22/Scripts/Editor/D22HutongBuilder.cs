@@ -17,7 +17,6 @@ namespace D22.Editor
     {
         const string Art = "Assets/D22/Art/Hutong";
         const string ScenePath = "Assets/D22/Scenes/D22_Hutong.unity";
-        const string ScanPath = "Assets/D22/Scenes/D22_HutongScan.unity";
 
         static Vector3 Vec(JToken value) => new Vector3((float)value[0], (float)value[1], (float)value[2]);
 
@@ -40,13 +39,6 @@ namespace D22.Editor
                 foreach (var pair in materials)
                     importer.AddRemap(new AssetImporter.SourceAssetIdentifier(typeof(Material), pair.Key), pair.Value);
                 importer.SaveAndReimport();
-            }
-
-            // Keep the original scan playable without changing the story scene's GUID.
-            if (!File.Exists(ScanPath) && File.Exists(ScenePath) && File.ReadAllText(ScenePath).Contains("GaussianSplatRenderer"))
-            {
-                if (!AssetDatabase.CopyAsset(ScenePath, ScanPath))
-                    throw new InvalidOperationException("Could not preserve the original hutong scan.");
             }
 
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);

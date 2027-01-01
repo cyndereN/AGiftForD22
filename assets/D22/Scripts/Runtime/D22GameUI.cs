@@ -1,63 +1,60 @@
 using System;
-using System.Collections.Generic;
 using UnityEngine;
+using static D22.D22Palette;
 
 namespace D22
 {
     // A resolution-independent prototype UI. All story text and art come from project assets.
     public sealed class D22GameUI : MonoBehaviour
     {
-        enum ScreenMode { Menu, Puzzle, Dialogue, Choices, Drink, Pause, Ending, HUD, Loading, Ability, Minigame, Conduct, Credits, Mixer }
+        enum ScreenMode { Menu, Puzzle, Dialogue, Choices, Pause, Ending, HUD, Loading, Ability, Minigame, Conduct, Credits, Mixer }
         ScreenMode mode = ScreenMode.Menu;
         D22GameFlow flow;
         Font font;
         Texture2D poster, cover;
-        GUIStyle title, body, small, button, mark, keyStyle;
-        Texture2D buttonNormal, buttonHover;
+        GUIStyle title, body, small, button, mark;
+        D22FieldHud fieldHud;
+        GUIStyle tagStyle, sliderThumb;
         D22Line[] lines;
         D22Question question;
-        Action done, back, pourAction;
+        Action done;
         Action<int> choose;
         string heading, hint, note, loadLabel = "加载中";
         float loadProgress;
-        int line, placed, sips, drag = -1, mixSlide = -1, mixArm;
-        float pour, cooldown, typeT;
-        bool hasDrink, pouring, typed;
+        int line, placed, drag = -1, mixSlide = -1, mixArm;
+        float cooldown, typeT;
+        bool typed;
         string typeZh = "", typeEn = "";
         readonly Rect[] pieces = new Rect[6];
         readonly bool[] locked = new bool[6];
         Vector2 dragOffset;
         bool abilityHeld;
-        string flyingId;
-        float flyT = -1;
-        Vector2 flyFrom, flyTo;
-        readonly Queue<string> flyQueue = new();
         D22Line[] credits;
         float creditY, creditHold;
+        bool autoAdvance;
+        float readTime;
+        public float CreditY => creditY;
         bool creditDone;
         public bool InCredits => mode == ScreenMode.Credits;
+        public bool Paused => mode == ScreenMode.Pause;
         public bool Developer { get; set; }
         const float Width = 1440, Height = 900;
-        const float Slot = 72, SlotGap = 10;
         public string CurrentScreen => mode.ToString();
-        public bool OffersLevelSkip => Developer && mode != ScreenMode.Menu && mode != ScreenMode.Loading && mode != ScreenMode.Ending;
+        public bool OffersLevelSkip => Developer && !InCredits && mode != ScreenMode.Menu && mode != ScreenMode.Loading && mode != ScreenMode.Ending;
         public int PlacedPieces => placed;
-        public bool BlocksLook { get; private set; }
+        public bool BlocksLook => (fieldHud?.BlocksLook ?? false) || panelBlocksLook;
+        bool panelBlocksLook;
 
         public void Initialize(D22GameFlow f, Font uiFont, Texture2D p, Texture2D c)
         {
             flow = f;
-            font = uiFont;
+            font = Resources.Load<Font>("D22Field") ?? uiFont;
             poster = p;
             cover = c;
             Developer = Debug.isDebugBuild;
         }
 
-        void OnDestroy()
-        {
-            if (buttonNormal) Destroy(buttonNormal);
-            if (buttonHover) Destroy(buttonHover);
-        }
+        void OnDestroy() => fieldHud?.Dispose();
 
         void Styles()
         {
@@ -66,18 +63,29 @@ namespace D22
             body = new GUIStyle(title) { fontSize = 30 };
             small = new GUIStyle(title) { fontSize = 19 };
             mark = new GUIStyle(title) { fontSize = 28, alignment = TextAnchor.MiddleCenter };
-            keyStyle = new GUIStyle(small) { fontSize = 16, alignment = TextAnchor.UpperLeft };
-            button = new GUIStyle(GUI.skin.button) { font = font, fontSize = 22, wordWrap = true, alignment = TextAnchor.MiddleCenter };
-            buttonNormal = new Texture2D(1, 1); buttonNormal.SetPixel(0, 0, new Color(.28f, .1f, .06f)); buttonNormal.Apply();
-            buttonHover = new Texture2D(1, 1); buttonHover.SetPixel(0, 0, new Color(.43f, .16f, .09f)); buttonHover.Apply();
-            button.normal.background = buttonNormal; button.hover.background = buttonHover; button.active.background = buttonHover;
-            button.normal.textColor = button.hover.textColor = button.active.textColor = Color.white;
-            button.border = new RectOffset();
-            title.normal.textColor = body.normal.textColor = small.normal.textColor = mark.normal.textColor = keyStyle.normal.textColor = new Color(.95f, .91f, .83f);
+            tagStyle = new GUIStyle(small) { fontSize = 17 };
+            tagStyle.normal.textColor = Mint;
+            title.normal.textColor = body.normal.textColor = mark.normal.textColor = Cream;
+            small.normal.textColor = Muted;
+            button = new GUIStyle(mark) { fontSize = 22, padding = new RectOffset(6,6,0,0) };
+            button.active.textColor = button.hover.textColor = Mint;
+            sliderThumb = new GUIStyle { fixedWidth = 18, fixedHeight = 30 };
         }
+
+        bool InGame => mode == ScreenMode.HUD || mode == ScreenMode.Ability || mode == ScreenMode.Minigame;
+
+        void LateUpdate()
+        {
+            if (InGame && fieldHud == null) fieldHud = new D22FieldHud(flow);
+            fieldHud?.Refresh(InGame,mode != ScreenMode.HUD,hint,cooldown);
+        }
+
+        public void HighlightSlot(string id) => fieldHud?.Flash(id);
 
         void OnGUI()
         {
+            if (InGame) fieldHud?.Input(Event.current);
+            if (mode == ScreenMode.HUD) { panelBlocksLook = false; return; }
             Styles();
             GUI.color = Color.white;
             if (mode == ScreenMode.Menu)
@@ -90,17 +98,15 @@ namespace D22
             float scale = Mathf.Min(Screen.width / Width, Screen.height / Height);
             GUI.matrix = Matrix4x4.TRS(new Vector3((Screen.width - Width * scale) / 2, (Screen.height - Height * scale) / 2, 0), Quaternion.identity, Vector3.one * scale);
             if (mode != ScreenMode.HUD && mode != ScreenMode.Ability && mode != ScreenMode.Minigame && mode != ScreenMode.Menu && mode != ScreenMode.Conduct)
-                Fill(new Rect(-Width, -Height, Width * 3, Height * 3), new Color(.035f, .03f, .025f, .97f));
+                Fill(new Rect(-Width, -Height, Width * 3, Height * 3), Black);
             switch (mode)
             {
                 case ScreenMode.Menu: Menu(); break;
                 case ScreenMode.Puzzle: Puzzle(); break;
                 case ScreenMode.Dialogue: Dialogue(); break;
                 case ScreenMode.Choices: Choices(); break;
-                case ScreenMode.Drink: Drink(); break;
                 case ScreenMode.Pause: Pause(); break;
                 case ScreenMode.Ending: Ending(); break;
-                case ScreenMode.HUD: HUD(); break;
                 case ScreenMode.Ability: Ability(); break;
                 case ScreenMode.Minigame: Minigame(); break;
                 case ScreenMode.Conduct: DrawConduct(); break;
@@ -109,9 +115,8 @@ namespace D22
                 case ScreenMode.Mixer: DrawMixer(); break;
                 default: GUI.Label(new Rect(100, 360, 1200, 120), "…", title); break;
             }
-            if (OffersLevelSkip && Button(SkipRect(), "跳过关卡")) flow.SkipChapter();
-            DrawFly();
-            BlocksLook = PointerBlocks(GuiMouse());
+            if (OffersLevelSkip && !InGame && Button(SkipRect(), "跳过关卡")) flow.SkipChapter();
+            panelBlocksLook = PointerBlocks(GuiMouse());
             GUI.matrix = Matrix4x4.identity;
         }
 
@@ -123,15 +128,48 @@ namespace D22
             GUI.color = old;
         }
 
-        bool Button(Rect rect, string text) => GUI.Button(rect, text, button);
+        bool Button(Rect rect, string text)
+        {
+            bool hover = rect.Contains(Event.current.mousePosition);
+            Fill(rect, hover ? Blue : Key);
+            if (rect.width > 80) Fill(new Rect(rect.x,rect.y,hover ? 6 : 3,rect.height),hover ? Cream : Mint);
+            return GUI.Button(rect,text,button);
+        }
+
+        bool Setting(Rect rect, string text, bool on)
+        {
+            bool pressed = Button(rect,"");
+            GUI.Label(new Rect(rect.x+24,rect.y,rect.width-150,rect.height),text,small);
+            var state = new Rect(rect.xMax-86,rect.y+8,66,rect.height-16);
+            Fill(state,on ? Blue : Black);
+            GUI.Label(state,on ? "开" : "关",button);
+            return pressed ? !on : on;
+        }
+
+        float Level(float y, string caption, float value)
+        {
+            GUI.Label(new Rect(320,y,420,36),caption,small);
+            GUI.Label(new Rect(1050,y,92,36),$"{Mathf.RoundToInt(value*100)}%",tagStyle);
+            var rect = new Rect(320,y+40,800,30);
+            float next = GUI.HorizontalSlider(rect,value,0,1,GUIStyle.none,sliderThumb);
+            float x = Mathf.Lerp(rect.x+9,rect.xMax-9,next);
+            Fill(new Rect(rect.x,y+52,rect.width,6),Key);
+            Fill(new Rect(rect.x,y+52,x-rect.x,6),Mint);
+            Fill(new Rect(x-9,y+42,18,26),Cream);
+            return next;
+        }
 
         void Menu()
         {
-            GUI.Label(new Rect(90, 160, 650, 180), "A Gift\nfor D-22", new GUIStyle(title) { fontSize = 72 });
-            Fill(new Rect(95, 360, 70, 4), new Color(.75f, .18f, .1f));
+            Fill(new Rect(60,104,430,716),Black);
+            GUI.Label(new Rect(95,143,360,32),"D–22    /    FIELD RECORDINGS",tagStyle);
+            GUI.Label(new Rect(90,188,395,200),"A Gift\nfor D-22",new GUIStyle(title) { fontSize = 72 });
+            Fill(new Rect(95,410,360,2),Blue);
+            Fill(new Rect(95,410,68,2),Mint);
             if (Button(new Rect(95, 520, 360, 64), "开始")) flow.Begin();
-            if (Button(new Rect(95, 604, 360, 52), "退出")) Quit();
-            if (Developer && Button(new Rect(95, 672, 360, 52), "漫游")) ShowGallery();
+            if (Button(new Rect(95, 604, 360, 52), "旧海报  ·  关于 D-22")) flow.OpenPoster();
+            if (Button(new Rect(95, 672, 360, 52), "退出")) Quit();
+            if (Developer && Button(new Rect(95, 740, 360, 52), "漫游")) ShowGallery();
         }
 
         static void Quit()
@@ -155,23 +193,23 @@ namespace D22
                     new D22Choice { zh = "胡同", en = "Hutong" },
                     new D22Choice { zh = "D-22", en = "D-22" },
                     new D22Choice { zh = "演出", en = "The show" },
-                    new D22Choice { zh = "唱片店扫描", en = "Record shop scan" },
-                    new D22Choice { zh = "胡同扫描", en = "Hutong scan" },
                     new D22Choice { zh = "桥", en = "Bridge" }
                 }
             };
-            choose = i => flow.LoadSpace(new[] { "D22_RecordShop", "D22_Hutong", D22Bootstrap.SceneName, "D22_Performance", "D22_RecordShopScan", "D22_HutongScan", D22BridgeBlockout.SceneName }[i]);
+            choose = i => flow.LoadSpace(new[] { "D22_RecordShop", "D22_Hutong", D22Bootstrap.SceneName, "D22_Performance", D22BridgeBlockout.SceneName }[i]);
             ShowChoices(question, choose);
         }
 
         void Dialogue()
         {
+            GUI.Label(new Rect(100,164,1200,42),$"D–22    /    {heading}      {line+1:00} / {lines.Length:00}",tagStyle);
+            Fill(new Rect(100,222,1240,2),Blue);
             GUI.Label(new Rect(100, 250, 560, 360), Shown(lines[line].zh), body);
             GUI.Label(new Rect(780, 250, 560, 360), Shown(lines[line].en), new GUIStyle(body) { fontSize = 24 });
-            Fill(new Rect(720, 260, 1, 280), new Color(.6f, .5f, .4f, .3f));
+            Fill(new Rect(720, 260, 1, 280), Blue);
             if (!typed)
             {
-                if (Button(new Rect(1030, 745, 310, 65), "跳过")) typed = true;
+                if (Button(new Rect(1030, 745, 310, 65), "显示全文")) typed = true;
             }
             else if (Button(new Rect(1030, 745, 310, 65), "继续")) AdvanceDialogue();
         }
@@ -189,7 +227,7 @@ namespace D22
         void Puzzle()
         {
             GUI.Label(new Rect(80, 40, 1260, 70), "拼回去。", body);
-            for (int i = 0; i < 6; i++) Fill(Target(i), new Color(.15f, .13f, .11f));
+            for (int i = 0; i < 6; i++) Fill(Target(i), Key);
             var ev = Event.current;
             if (ev.type == EventType.MouseDown && ev.button == 0)
                 for (int i = 5; i >= 0; i--) if (!locked[i] && pieces[i].Contains(ev.mousePosition)) { drag = i; dragOffset = ev.mousePosition - pieces[i].position; ev.Use(); break; }
@@ -240,7 +278,7 @@ namespace D22
                 var rect = new Rect(180, 262 + i * step, 1080, h);
                 string en = choice == null ? "" : choice.en;
                 bool both = choice != null && !string.IsNullOrEmpty(en) && en != choice.zh;
-                if (GUI.Button(rect, both ? "" : choice?.zh ?? "", button)) Choose(i);
+                if (Button(rect, both ? "" : choice?.zh ?? "")) Choose(i);
                 if (!both) continue;
                 GUI.Label(new Rect(rect.x + 28, rect.y, rect.width * .46f, rect.height), choice.zh, zhStyle);
                 GUI.Label(new Rect(rect.x + rect.width * .46f, rect.y, rect.width * .5f - 20, rect.height), en, enStyle);
@@ -252,21 +290,18 @@ namespace D22
             if (mode == ScreenMode.Choices && typed && i >= 0 && i < question.choices.Length) choose?.Invoke(i);
         }
 
-        void Drink()
-        {
-            Ability();
-        }
-
         void Pause()
         {
-            GUI.Label(new Rect(120, 90, 1200, 80), "暂停", title);
-            flow.ReducedMotion = GUI.Toggle(new Rect(120, 280, 800, 50), flow.ReducedMotion, " 减少晃动", button);
+            Fill(new Rect(260,108,920,684),Panel);
+            GUI.Label(new Rect(320,152,600,36),"D–22    /    PAUSE",tagStyle);
+            GUI.Label(new Rect(320,192,600,72),"暂停",title);
             if (Debug.isDebugBuild)
-                Developer = GUI.Toggle(new Rect(120, 200, 800, 50), Developer, " 开发者模式", button);
-            GUI.Label(new Rect(120, 380, 900, 40), "音量", small);
-            flow.Volume = GUI.HorizontalSlider(new Rect(120, 440, 800, 35), flow.Volume, 0, 1);
-            if (Button(new Rect(120, 560, 420, 70), "继续")) done?.Invoke();
-            if (Button(new Rect(580, 560, 420, 70), "菜单")) flow.LoadSpace("D22_Menu");
+                Developer = Setting(new Rect(320,300,800,52),"开发者模式",Developer);
+            flow.ReducedMotion = Setting(new Rect(320,364,800,52),"减少晃动",flow.ReducedMotion);
+            flow.Volume = Level(446,"总音量",flow.Volume);
+            flow.MusicLevel = Level(534,"背景音乐",flow.MusicLevel);
+            if (Button(new Rect(320,664,390,64),"继续")) done?.Invoke();
+            if (Button(new Rect(730,664,390,64),"菜单")) flow.LoadSpace("D22_Menu");
         }
 
         void Ending()
@@ -279,89 +314,13 @@ namespace D22
             else if (Button(new Rect(520, 660, 360, 70), "菜单")) done?.Invoke();
         }
 
-        void HUD()
-        {
-            if (flow.Shop) { WishHUD(flow.Shop); return; }
-            if (flow.Field) { WishHUD(flow.Field); return; }
-            DrawChrome();
-            DrawSlots();
-            Fill(new Rect(718, 448, 4, 4), new Color(1, 1, 1, .6f));
-        }
-
-        void WishHUD(ID22WishView shop)
-        {
-            var center = new GUIStyle(small) { alignment = TextAnchor.MiddleCenter };
-            if (shop.Note)
-            {
-                Fill(new Rect(-Width,-Height,3*Width,3*Height), new Color(.02f,.018f,.01f,.55f));
-                var paper = new Rect(415,230,610,440);
-                Fill(paper, new Color(.91f,.86f,.72f));
-                Fill(new Rect(646,211,148,36), new Color(.16f,.42f,.54f,.8f));
-                var ink = new GUIStyle(small) { fontSize = 21 };
-                ink.normal.textColor = new Color(.17f,.14f,.11f);
-                var progress = shop.Progress;
-                string state = progress.Phase switch {
-                    WishPhase.Unmet => "未见面", WishPhase.Accepted => "已托付", WishPhase.Ready => "可回应",
-                    WishPhase.Responding => "回应中", _ => "已如愿"
-                };
-                GUI.Label(new Rect(463,270,400,35), shop.Title, ink);
-                GUI.Label(new Rect(843,270,134,35), state, new GUIStyle(ink) { alignment = TextAnchor.MiddleRight });
-                Fill(new Rect(463,314,514,2), new Color(.35f,.26f,.17f,.55f));
-                GUI.Label(new Rect(463,328,510,96), shop.Request, new GUIStyle(ink){fontSize=27});
-                GUI.Label(new Rect(463,440,520,36), "录音    /    " + shop.Recordings, ink);
-                GUI.Label(new Rect(463,483,520,84), shop.Next, ink);
-                Fill(new Rect(463,581,514,1), new Color(.35f,.26f,.17f,.4f));
-                GUI.Label(new Rect(463,594,520,38), "TAB   /   收起纸条", ink);
-                return;
-            }
-            if (shop.Talking)
-            {
-                var node = shop.Line;
-                bool choice = node.choices != null && node.choices.Length > 0;
-                Fill(new Rect(160,503,1120,320), new Color(.047f,.043f,.037f,.94f));
-                Fill(new Rect(160,503,6,320), new Color(.34f,.72f,.78f));
-                GUI.Label(new Rect(206,520,600,38), node.speaker, small);
-                GUI.Label(new Rect(1050,520,200,38), node.id == "door" || flow.Field ? "ESC  返回" : "V  离开暗影", small);
-                GUI.Label(new Rect(206,559,1030,78), node.zh, new GUIStyle(body){fontSize=27});
-                GUI.Label(new Rect(206,634,1030,65), node.en, small);
-                if (choice)
-                {
-                    for (int i=0; i<node.choices.Length; i++)
-                    {
-                        var option = node.choices[i];
-                        if (Button(new Rect(206+525*i,716,502,78), (i+1)+"    "+option.zh+"\n"+option.en))
-                        { shop.Answer(i); return; }
-                    }
-                }
-                else if (Button(new Rect(977,720,255,64),"E   继续")) shop.Answer();
-                return;
-            }
-            if (!shop.Leaving)
-            {
-                DrawChrome();
-                DrawSlots();
-                GUI.Label(new Rect(1210,35,185,40), "Tab  心愿", center);
-                Fill(new Rect(717,447,6,6), Color.white);
-            }
-            if (!string.IsNullOrEmpty(shop.Subtitle))
-            {
-                var style = new GUIStyle(center) { fontSize = 23 };
-                float width = Mathf.Clamp(style.CalcSize(new GUIContent(shop.Subtitle)).x + 48, 120, 960);
-                var caption = new Rect((Width - width) / 2, 675, width, 50);
-                Fill(caption, new Color(.025f,.023f,.019f,.68f));
-                GUI.Label(caption, shop.Subtitle, style);
-            }
-        }
-
         void Ability()
         {
             Fill(new Rect(-Width, -Height, Width * 3, Height * 3), new Color(0, 0, 0, .46f));
-            DrawChrome(false);
-            DrawSlots();
             var book = flow.Abilities;
             var info = D22Abilities.Info(book?.OpenId);
             Rect frame = AbilityFrame();
-            Fill(frame, new Color(.08f, .075f, .07f, .98f));
+            Fill(frame, Panel);
             FrameBorder(frame);
             if (info != null)
             {
@@ -426,7 +385,7 @@ namespace D22
 
         void DrawCricket(D22Abilities book, Rect inner)
         {
-            Fill(inner, new Color(.05f, .07f, .05f));
+            Fill(inner, Black);
             FrameBorder(inner);
             float pulse = .7f + book.CricketPulse * .5f;
             var cage = new Rect(inner.center.x - 70 * pulse, inner.center.y - 46 * pulse, 140 * pulse, 92 * pulse);
@@ -434,20 +393,42 @@ namespace D22
             Fill(new Rect(inner.center.x - 8, inner.center.y - 8 + (1 - book.CricketPulse) * 10, 16, 16), new Color(.7f + book.CricketPulse * .3f, .85f, .45f));
         }
 
+        // Small tape-display silhouette shared by the whistle and tap panels.
+        static void Bird(Vector2 at, float phase, Color color)
+        {
+            float lift = Mathf.Sin(phase);
+            for (int side = -1; side <= 1; side += 2)
+            {
+                for (int i=0; i<6; i++)
+                {
+                    float x = at.x+side*(5+i*4);
+                    float y = at.y-2-lift*(i*2.5f)+Mathf.Max(0,i-3)*2;
+                    Fill(new Rect(x-2.5f,y-3,5,10-i),color);
+                }
+            }
+            Fill(new Rect(at.x-4,at.y-10,8,17),color);
+            Fill(new Rect(at.x-2,at.y-13,4,4),color);
+            Fill(new Rect(at.x-6,at.y+7,12,4),color);
+        }
+
         void DrawPigeon(D22Abilities book, Rect inner)
         {
-            Fill(inner, new Color(.07f, .08f, .1f));
+            Fill(inner, Black);
             float r = Mathf.Min(inner.width, inner.height) * .32f;
             Vector2 c = inner.center;
-            FrameBorder(new Rect(c.x - r, c.y - r, r * 2, r * 2));
+            for (int i=0; i<48; i++)
+            {
+                Vector2 tick = OnRing(c,i*7.5f,r);
+                Fill(new Rect(tick.x-2,tick.y-2,4,4),i%4==0 ? Mint : Blue);
+            }
             float rad = book.PigeonAngle * Mathf.Deg2Rad;
             Vector2 p = c + new Vector2(Mathf.Cos(rad), Mathf.Sin(rad)) * r;
-            Fill(new Rect(p.x - 8, p.y - 8, 16, 16), new Color(.9f, .86f, .7f, .4f + book.PigeonSpin));
+            Bird(p,Time.unscaledTime*14+rad,Color.Lerp(Cream,Mint,book.PigeonSpin));
         }
 
         void DrawScissors(D22Abilities book, Rect inner)
         {
-            Fill(inner, new Color(.1f, .08f, .06f));
+            Fill(inner, Black);
             Fill(new Rect(inner.x + 20, inner.center.y - 8, inner.width - 40, 16), new Color(.35f, .28f, .18f));
             float x = inner.x + 20 + (inner.width - 56) * book.ScissorsX;
             Fill(new Rect(x, inner.center.y - 28, 36, 56), new Color(.7f, .7f, .68f));
@@ -457,7 +438,7 @@ namespace D22
 
         void DrawStrings(D22Abilities book, Rect inner, int count, Color color)
         {
-            Fill(inner, new Color(.08f, .07f, .06f));
+            Fill(inner, Black);
             for (int i = 0; i < count; i++)
             {
                 float x = inner.x + inner.width * (i + 1) / (count + 1f);
@@ -472,7 +453,7 @@ namespace D22
             for (int i = 0; i < 3; i++)
             {
                 var pad = new Rect(inner.x + i * (inner.width / 3f) + 10, inner.y + 24, inner.width / 3f - 20, inner.height - 48);
-                Fill(pad, book.LitPad == i ? new Color(.55f, .2f, .12f) : new Color(.16f, .12f, .1f));
+                Fill(pad, book.LitPad == i ? Blue : Key);
                 FrameBorder(pad);
                 GUI.Label(pad, names[i], mark);
             }
@@ -511,66 +492,14 @@ namespace D22
                 Mathf.Clamp01((m.y - inner.y) / Mathf.Max(1, inner.height)));
         }
 
-        void DrawChrome(bool showHint = true)
-        {
-            if (Button(new Rect(35, 28, 110, 44), "菜单")) flow.Pause();
-            if (showHint && !string.IsNullOrEmpty(hint))
-            {
-                float w = Mathf.Clamp(small.CalcSize(new GUIContent(hint)).x + 40, 104, 680);
-                var pill = new Rect((Width - w) / 2, 748, w, 42);
-                Fill(pill, new Color(0, 0, 0, .5f));
-                GUI.Label(pill, hint, new GUIStyle(small) { alignment = TextAnchor.MiddleCenter });
-            }
-            DrawWalk();
-        }
-
-        void DrawSlots()
-        {
-            var book = flow.Abilities;
-            for (int i = 0; i < D22Abilities.SlotCount; i++)
-            {
-                var info = D22Abilities.Slots[i];
-                Rect box = SlotRect(i);
-                bool got = book != null && book.Learned(info.id);
-                bool open = (book != null && book.OpenId == info.id)
-                    || (flow.Hunt != null && flow.Hunt.Open && D22Hunt.AbilityId(flow.Hunt.Game) == info.id)
-                    || (flow.Stage != null && flow.Stage.Open && flow.Stage.Game == info.id);
-                Fill(box, open ? new Color(.42f, .36f, .28f, .9f) : got ? new Color(.07f, .08f, .07f, .82f) : new Color(.04f, .04f, .04f, .55f));
-                FrameBorder(box, got || open ? new Color(.96f, .94f, .9f, open ? 1 : .85f) : new Color(.96f, .94f, .9f, .35f));
-                if (got) GUI.Label(box, flow.Shop && info.id == "drink" ? "倒" : info.mark, mark);
-                float cdLeft = info.id == "drink" ? cooldown : (flow.Hunt != null ? flow.Hunt.CooldownLeft(info.id) : 0);
-                if (got && cdLeft > 0)
-                {
-                    Fill(box, new Color(0, 0, 0, .62f));
-                    GUI.Label(box, Mathf.CeilToInt(cdLeft).ToString(), mark);
-                }
-                GUI.Label(new Rect(box.x, box.yMax + 2, box.width, 20), info.key, new GUIStyle(small) { alignment = TextAnchor.MiddleCenter, fontSize = 14 });
-                var ev = Event.current;
-                if (got && ev.type == EventType.MouseDown && ev.button == 0 && box.Contains(ev.mousePosition))
-                { flow.ToggleAbility(info.id); ev.Use(); }
-            }
-        }
-
-        void DrawWalk()
-        {
-            var book = flow.Abilities;
-            if (book == null || !book.HasWalk) return;
-            Rect box = WalkRect();
-            Fill(box, book.WalkHot ? new Color(.42f, .36f, .28f, .9f) : new Color(.07f, .08f, .07f, .82f));
-            FrameBorder(box, book.WalkHot ? Color.white : new Color(.96f, .94f, .9f, .85f));
-            GUI.Label(box, "走", mark);
-        }
-
         void Minigame()
         {
             if (flow.Stage != null && flow.Stage.Open) { DrawStageGame(flow.Stage); return; }
             var hunt = flow.Hunt;
             if (hunt == null || !hunt.Open) { ShowHUD(); return; }
             Fill(new Rect(-Width, -Height, Width * 3, Height * 3), new Color(0, 0, 0, .46f));
-            DrawChrome(false);
-            DrawSlots();
             Rect frame = AbilityFrame();
-            Fill(frame, new Color(.08f, .075f, .07f, .98f));
+            Fill(frame, Panel);
             FrameBorder(frame);
             string titleText = hunt.Game == "cricket" ? "蛐蛐" : hunt.Game == "pigeon" ? "鸽哨" : "磨刀";
             bool pigeon = hunt.Game == "pigeon";
@@ -591,10 +520,8 @@ namespace D22
         void DrawStageGame(D22Stage stage)
         {
             Fill(new Rect(-Width, -Height, Width * 3, Height * 3), new Color(0, 0, 0, .46f));
-            DrawChrome(false);
-            DrawSlots();
             Rect frame = AbilityFrame();
-            Fill(frame, new Color(.08f, .075f, .07f, .98f));
+            Fill(frame, Panel);
             FrameBorder(frame);
             string titleText = stage.Game == "drums" ? "鼓" : stage.Game == "guitar" ? "吉他" : "贝斯";
             string caption = stage.Game == "drums" ? "点鼓\nTap the drums"
@@ -612,18 +539,18 @@ namespace D22
 
         void DrawDrumGame(D22Stage stage, Rect inner)
         {
-            Fill(inner, new Color(.1f, .07f, .06f));
+            Fill(inner, Black);
             Vector2 m = Event.current.mousePosition;
             for (int i = 0; i < 3; i++)
             {
                 Vector2 p = stage.MolePos(i);
                 float up = stage.Mole == i ? stage.MoleUp : 0;
                 var hole = new Rect(inner.x + p.x * inner.width - 28, inner.y + p.y * inner.height - 10, 56, 28);
-                Fill(hole, new Color(.05f, .04f, .04f));
+                Fill(hole, Key);
                 if (up > .05f)
                 {
                     var drum = new Rect(hole.x, hole.y - 34 * up, 56, 36);
-                    Fill(drum, new Color(.62f, .16f, .1f));
+                    Fill(drum, Red);
                     FrameBorder(drum);
                 }
             }
@@ -636,7 +563,7 @@ namespace D22
 
         void DrawGuitarGame(D22Stage stage, Rect inner)
         {
-            Fill(inner, new Color(.08f, .07f, .06f));
+            Fill(inner, Black);
             for (int i = 0; i < 6; i++)
             {
                 float x = inner.x + inner.width * (i + 1) / 7f;
@@ -696,11 +623,11 @@ namespace D22
 
         void DrawPigeonGame(D22Hunt hunt, Rect inner)
         {
-            Fill(inner, new Color(.07f, .09f, .12f));
+            Fill(inner, Black);
             foreach (var b in hunt.Birds)
             {
                 var p = new Rect(inner.x + b.pos.x * inner.width - 28, inner.y + b.pos.y * inner.height - 16, 56, 32);
-                Fill(p, new Color(.9f, .88f, .8f));
+                Bird(p.center,Time.unscaledTime*14+b.pos.x*6,Cream);
             }
             foreach (var n in hunt.Notes)
             {
@@ -713,7 +640,7 @@ namespace D22
 
         void DrawGrindGame(D22Hunt hunt, Rect inner)
         {
-            Fill(inner, new Color(.1f, .08f, .06f));
+            Fill(inner, Black);
             var stone = new Rect(inner.x + inner.width * .08f, inner.y + inner.height * .28f, inner.width * .84f, inner.height * .5f);
             Fill(stone, new Color(.35f, .32f, .26f));
             FrameBorder(stone);
@@ -744,36 +671,6 @@ namespace D22
             }
         }
 
-        void DrawFly()
-        {
-            if (flyT < 0 || string.IsNullOrEmpty(flyingId)) return;
-            var info = D22Abilities.Info(flyingId);
-            if (info == null) return;
-            float pop = Mathf.Clamp01(flyT / .46f);
-            float travel = Mathf.Clamp01((flyT - .68f) / .62f);
-            Vector2 pos = travel <= 0 ? flyFrom : Vector2.Lerp(flyFrom, flyTo, travel);
-            float scale = travel <= 0 ? Mathf.Lerp(.15f, 1.75f, pop) : Mathf.Lerp(1.75f, .78f, travel);
-            var rect = new Rect(pos.x - 36 * scale, pos.y - 36 * scale, 72 * scale, 72 * scale);
-            GUI.Label(rect, info.mark, new GUIStyle(mark) { fontSize = Mathf.RoundToInt(34 * scale) });
-        }
-
-        public void PlayLearnFly(string id)
-        {
-            if (D22Abilities.Info(id) == null) return;
-            flyQueue.Enqueue(id);
-            if (flyT < 0) NextFly();
-        }
-
-        void NextFly()
-        {
-            if (flyQueue.Count == 0) { flyingId = null; flyT = -1; return; }
-            flyingId = flyQueue.Dequeue();
-            flyT = 0;
-            flyFrom = new Vector2(Width * .5f, Height * .5f);
-            flyTo = flyingId == "walk" ? WalkRect().center : SlotRect(IndexOf(flyingId)).center;
-            if (flow.ReducedMotion) flyT = 2;
-        }
-
         float conductHintUntil;
 
         void DrawConduct()
@@ -796,7 +693,7 @@ namespace D22
             Vector2 c = new Vector2(Width * .5f, Height * .44f);
             const float radius = 214;
             FillDisc(c, radius + 28, new Color(0, 0, 0, .62f));
-            var ring = song.Flash > .05f ? Color.white : new Color(.95f, .9f, .8f, .7f);
+            var ring = song.Flash > .05f ? Color.white : Mint;
             for (int i = 0; i < 80; i++)
             {
                 Vector2 p = OnRing(c, i / 80f * 360f, radius);
@@ -809,7 +706,7 @@ namespace D22
                 bool hot = song.Approach == b;
                 float s = hot ? 12f + song.Near * 10f : 9f;
                 Vector2 p = OnRing(c, deg, radius);
-                Fill(new Rect(p.x - s * .5f, p.y - s * .5f, s, s), hot ? Color.white : new Color(.95f, .9f, .8f, .95f));
+                Fill(new Rect(p.x - s * .5f, p.y - s * .5f, s, s), hot ? Color.white : Cream);
             }
             for (int i = 3; i <= 16; i++)
             {
@@ -831,7 +728,7 @@ namespace D22
             Vector2 c = new Vector2(Width * .5f, Height * .44f);
             const float radius = 214;
             FillDisc(c, radius + 28, new Color(0, 0, 0, .62f));
-            var ring = mix.SongFlash > .05f ? Color.white : new Color(.95f, .9f, .8f, .7f);
+            var ring = mix.SongFlash > .05f ? Color.white : Mint;
             for (int i = 0; i < 80; i++)
             {
                 Vector2 p = OnRing(c, i / 80f * 360f, radius);
@@ -844,7 +741,7 @@ namespace D22
                 bool now = mix.SongStep == b;
                 float s = now ? 12f + mix.SongPulse * 10f : on ? 9f : 5f;
                 Vector2 p = OnRing(c, b * (360f / D22LoftMixer.Steps), radius);
-                var color = now ? Color.white : on ? new Color(.95f, .9f, .8f, .95f) : new Color(.95f, .9f, .8f, .28f);
+                var color = now ? Color.white : on ? Cream : new Color(.95f, .9f, .8f, .28f);
                 Fill(new Rect(p.x - s * .5f, p.y - s * .5f, s, s), color);
             }
             for (int i = 0; i < D22LoftMixer.Tracks; i++) if (mix.Due(i)) due++;
@@ -943,10 +840,13 @@ namespace D22
         void Update()
         {
             TickType();
+            if (mode == ScreenMode.Dialogue && autoAdvance && typed)
+            {
+                readTime += Time.unscaledDeltaTime;
+                if (readTime >= Mathf.Max(2.4f,typeZh.Length*.15f,typeEn.Length*.065f))
+                    AdvanceDialogue();
+            }
             TickCredits();
-            if (flyT < 0) return;
-            flyT += Time.unscaledDeltaTime;
-            if (flyT > 1.4f) NextFly();
         }
 
         void BeginType(string zh, string en)
@@ -954,6 +854,7 @@ namespace D22
             typeZh = zh ?? "";
             typeEn = en ?? "";
             typeT = 0;
+            readTime = 0;
             typed = typeZh.Length == 0 && typeEn.Length == 0;
         }
 
@@ -975,20 +876,8 @@ namespace D22
             if (steps <= 0 || typeT / .026f >= steps) typed = true;
         }
 
-        static int IndexOf(string id)
-        {
-            for (int i = 0; i < D22Abilities.Slots.Length; i++) if (D22Abilities.Slots[i].id == id) return i;
-            return 0;
-        }
-
-        static Rect SlotRect(int i) => new Rect(36 + i * (Slot + SlotGap), 808, Slot, Slot);
-        static Rect WalkRect() => new Rect(1330, 800, 80, 80);
         static Rect AbilityFrame() => new Rect((Width - 440) / 2, Height * .46f - 220, 440, 440);
-        static Rect MenuRect() => new Rect(35, 28, 110, 44);
         static Rect SkipRect() => new Rect(160, 28, 150, 44);
-        static Rect HintRect() => new Rect(470, 748, 500, 42);
-        static Rect InteractRect() => new Rect(500, 690, 440, 50);
-
         Vector2 GuiMouse()
         {
             var ev = Event.current;
@@ -999,15 +888,12 @@ namespace D22
         {
             if (mode == ScreenMode.Mixer) return true;
             if (mode == ScreenMode.Ability && AbilityFrame().Contains(m)) return true;
-            if (MenuRect().Contains(m)) return true;
-            if (OffersLevelSkip && SkipRect().Contains(m)) return true;
-            if (WalkRect().Contains(m)) return true;
-            for (int i = 0; i < D22Abilities.SlotCount; i++) if (SlotRect(i).Contains(m)) return true;
+            if (OffersLevelSkip && !InGame && SkipRect().Contains(m)) return true;
             if (mode == ScreenMode.Minigame && AbilityFrame().Contains(m)) return true;
             return false;
         }
 
-        static void FrameBorder(Rect rect) => FrameBorder(rect, new Color(.96f, .94f, .9f, .88f));
+        static void FrameBorder(Rect rect) => FrameBorder(rect, Blue);
         static void FrameBorder(Rect rect, Color color)
         {
             Fill(new Rect(rect.x, rect.y, rect.width, 1), color);
@@ -1028,12 +914,13 @@ namespace D22
 
         void DrawLoading()
         {
-            Fill(new Rect(-Width, -Height, Width * 3, Height * 3), new Color(.02f, .018f, .016f, 1f));
+            Fill(new Rect(-Width, -Height, Width * 3, Height * 3), Black);
             var label = new GUIStyle(title) { alignment = TextAnchor.MiddleCenter, fontSize = 42 };
             GUI.Label(new Rect(220, 360, 1000, 64), loadLabel, label);
-            var track = new Rect(420, 470, 600, 8);
+            var track = new Rect(420, 470, 600, 5);
+            GUI.Label(new Rect(420,490,600,32),$"D–22    /    {Mathf.RoundToInt(loadProgress*100)}%",tagStyle);
             Fill(track, new Color(1f, 1f, 1f, .16f));
-            Fill(new Rect(track.x, track.y, track.width * loadProgress, track.height), new Color(.95f, .91f, .83f, .95f));
+            Fill(new Rect(track.x, track.y, track.width * loadProgress, track.height), Mint);
         }
         public void ShowHUD() { mode = ScreenMode.HUD; abilityHeld = false; }
         public void ShowMixer() { mode = ScreenMode.Mixer; abilityHeld = false; mixSlide = -1; mixArm = 0; }
@@ -1059,8 +946,8 @@ namespace D22
             var nameStyle = new GUIStyle(small) { fontSize = 22, alignment = TextAnchor.MiddleLeft };
             var chipStyle = new GUIStyle(small) { fontSize = 18, alignment = TextAnchor.MiddleCenter };
             var tiny = new GUIStyle(small) { fontSize = 15, alignment = TextAnchor.MiddleLeft };
-            var orange = new Color(.93f, .48f, .32f, 1f);
-            GUI.Label(new Rect(160, 18, 1120, 28), "选四个声音放进去。八拍循环。背景音乐先停着。", sub);
+            var accent = Mint;
+            GUI.Label(new Rect(160, 18, 1120, 28), "选四个声音，编成八拍循环。离开混音台后恢复背景音乐。", sub);
             var mixer = flow != null ? flow.Mixer : null;
             int count = mixer != null ? mixer.Count : 0;
             var ev = Event.current;
@@ -1096,9 +983,9 @@ namespace D22
             {
                 var chip = MixChip(i, count);
                 bool seated = mixer.Seated(mixer.IdAt(i));
-                Fill(chip, seated ? orange : new Color(.22f, .2f, .18f, 1f));
+                Fill(chip, seated ? accent : Key);
                 var ink = new GUIStyle(chipStyle);
-                ink.normal.textColor = seated ? new Color(.12f, .08f, .06f) : new Color(.95f, .91f, .83f);
+                ink.normal.textColor = seated ? Ink : Cream;
                 GUI.Label(chip, mixer.Label(i), ink);
             }
             if (mixer == null) return;
@@ -1106,27 +993,27 @@ namespace D22
             {
                 var card = MixCard(i);
                 bool armed = i == mixArm;
-                Fill(card, new Color(.1f, .09f, .085f, .96f));
-                if (armed) Fill(new Rect(card.x, card.y, 4f, card.height), orange);
+                Fill(card, Panel);
+                if (armed) Fill(new Rect(card.x, card.y, 4f, card.height), accent);
                 GUI.Label(new Rect(card.x + 18f, card.y + 8f, 420f, 32f), mixer.TrackText(i), nameStyle);
                 var mute = MixMute(card);
                 bool muted = mixer.Muted(i);
-                Fill(mute, muted ? orange : new Color(.2f, .18f, .17f, 1f));
+                Fill(mute, muted ? Red : Key);
                 var muteInk = new GUIStyle(tiny) { alignment = TextAnchor.MiddleCenter };
-                muteInk.normal.textColor = muted ? new Color(.12f, .08f, .06f) : new Color(.95f, .91f, .83f);
+                muteInk.normal.textColor = muted ? Ink : Cream;
                 GUI.Label(mute, "Mute", muteInk);
                 for (int s = 0; s < D22LoftMixer.Steps; s++)
                 {
                     var step = MixStep(card, s);
                     bool lit = mixer.StepOn(i, s);
                     bool now = mixer.Sequencing && mixer.Playhead == s;
-                    Fill(step, lit ? orange : new Color(.2f, .18f, .17f, 1f));
-                    if (now) FrameBorder(step, new Color(.95f, .91f, .83f, .95f));
+                    Fill(step, lit ? accent : Key);
+                    if (now) FrameBorder(step, Red);
                 }
-                float level = Knob(new Rect(card.x + 18f, card.y + 86f, 520f, 26f), "Level", mixer.Level(i), i * 4, orange, tiny);
-                float drive = Knob(new Rect(card.x + 560f, card.y + 86f, 520f, 26f), "Drive", mixer.Drive(i), i * 4 + 1, orange, tiny);
-                float room = Knob(new Rect(card.x + 18f, card.y + 118f, 520f, 26f), "Room", mixer.Room(i), i * 4 + 2, orange, tiny);
-                float tone = Knob(new Rect(card.x + 560f, card.y + 118f, 520f, 26f), "Tone", mixer.Tone(i), i * 4 + 3, orange, tiny);
+                float level = Knob(new Rect(card.x + 18f, card.y + 86f, 520f, 26f), "Level", mixer.Level(i), i * 4, accent, tiny);
+                float drive = Knob(new Rect(card.x + 560f, card.y + 86f, 520f, 26f), "Drive", mixer.Drive(i), i * 4 + 1, accent, tiny);
+                float room = Knob(new Rect(card.x + 18f, card.y + 118f, 520f, 26f), "Room", mixer.Room(i), i * 4 + 2, accent, tiny);
+                float tone = Knob(new Rect(card.x + 560f, card.y + 118f, 520f, 26f), "Tone", mixer.Tone(i), i * 4 + 3, accent, tiny);
                 if (!Mathf.Approximately(level, mixer.Level(i))) mixer.SetLevel(i, level);
                 if (!Mathf.Approximately(drive, mixer.Drive(i))) mixer.SetDrive(i, drive);
                 if (!Mathf.Approximately(room, mixer.Room(i))) mixer.SetRoom(i, room);
@@ -1135,7 +1022,7 @@ namespace D22
             if (Button(new Rect(570, 790, 300, 48), "离开")) flow.Mixer?.ClosePanel();
         }
 
-        float Knob(Rect row, string caption, float value, int id, Color orange, GUIStyle tiny)
+        float Knob(Rect row, string caption, float value, int id, Color accent, GUIStyle tiny)
         {
             GUI.Label(new Rect(row.x, row.y, 72f, row.height), caption, tiny);
             var track = new Rect(row.x + 78f, row.center.y - 3f, row.width - 92f, 6f);
@@ -1143,7 +1030,7 @@ namespace D22
             bool hot = mixSlide == id;
             if (ev != null && ev.button == 0 && (ev.type == EventType.MouseDown || ev.type == EventType.MouseDrag))
             {
-                bool hit = ev.type == EventType.MouseDown && track.Contains(ev.mousePosition);
+                bool hit = ev.type == EventType.MouseDown && new Rect(track.x,row.y,track.width,row.height).Contains(ev.mousePosition);
                 if (hit) mixSlide = id;
                 if (mixSlide == id && (hit || ev.type == EventType.MouseDrag))
                 {
@@ -1152,14 +1039,15 @@ namespace D22
                 }
             }
             if (ev != null && ev.type == EventType.MouseUp && hot) mixSlide = -1;
-            Fill(track, new Color(.28f, .26f, .24f, 1f));
-            Fill(new Rect(track.x, track.y, track.width * value, track.height), orange);
-            Fill(new Rect(track.x + track.width * value - 7f, track.center.y - 7f, 14f, 14f), orange);
+            Fill(track, Key);
+            Fill(new Rect(track.x, track.y, track.width * value, track.height), accent);
+            Fill(new Rect(track.x + track.width * value - 7f, track.center.y - 7f, 14f, 14f), accent);
             return value;
         }
-        public void UpdateHUD(string h, bool has, int s, float cd) { hint = h; hasDrink = has; sips = s; cooldown = cd; }
-        public void ShowDialogue(string titleText, D22Line[] l, Action a)
+        public void UpdateHUD(string h, float cd) { hint = h; cooldown = cd; }
+        public void ShowDialogue(string titleText, D22Line[] l, Action a, bool autoAdvance = false)
         {
+            this.autoAdvance = autoAdvance;
             heading = titleText; lines = l; line = 0; done = a; mode = ScreenMode.Dialogue;
             if (l == null || l.Length == 0) { typed = true; a(); return; }
             BeginType(l[0].zh, l[0].en);
@@ -1174,7 +1062,6 @@ namespace D22
             question = q; choose = a; mode = ScreenMode.Choices;
             BeginType(q?.zh, q?.en);
         }
-        public void ShowDrink(Action a, Action b) { pourAction = a; back = b; pour = 0; pouring = false; mode = ScreenMode.Drink; }
         public void ShowAbility() { mode = ScreenMode.Ability; abilityHeld = false; }
         public void ShowMinigame() { mode = ScreenMode.Minigame; abilityHeld = false; }
         public void ShowConduct()
@@ -1187,14 +1074,12 @@ namespace D22
         {
             if (lines == null || lines.Length == 0) { a?.Invoke(); return; }
             credits = lines;
-            creditY = Height + 30;
+            creditY = Height * .8f;
             creditHold = 0;
             creditDone = false;
             done = a;
             mode = ScreenMode.Credits;
         }
-        public void DisableDrink() => pouring = true;
-        public void SetPour(float p) => pour = p;
         public void ShowPause(Action a) { done = a; mode = ScreenMode.Pause; }
         public void ShowEnding(string n, Action a) { note = n; done = a; mode = ScreenMode.Ending; BeginType(n, ""); }
     }

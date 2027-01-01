@@ -16,33 +16,30 @@ namespace D22.Editor
     {
         const string Root="Assets/D22";
         const string Scenes=Root+"/Scenes/";
-        public static readonly string[] GameScenes={"D22_Menu","D22_RecordShop","D22_RecordShopScan","D22_Hutong","D22_HutongScan","D22_LiveScan","D22_Performance","D22_Bootstrap","D22_Environment","D22_Lighting","D22_Gameplay","D22_Bridge"};
+        public static readonly string[] GameScenes={"D22_Menu","D22_RecordShop","D22_Hutong","D22_Performance","D22_Bootstrap","D22_Environment","D22_Lighting","D22_Gameplay","D22_Bridge"};
         const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
-        static readonly string[] ScanKeys={"recordshop","hutong","live","performance"};
-        static readonly string[] ScanScenes={"D22_RecordShopScan","D22_HutongScan","D22_LiveScan","D22_Performance"};
+        const string ScanFolder = Root + "/Scans/performance";
+        const string ScanAsset = ScanFolder + "/scene_performance.asset";
 
-        [MenuItem("D22/Game/Import Scans From Converted PLY")]
+        [MenuItem("D22/Game/Import Performance Scan From PLY")]
         public static void ImportScans()
         {
-            string repo=Path.GetFullPath(Path.Combine(Application.dataPath,".."));
-            foreach(string key in ScanKeys)
+            if (!AssetDatabase.LoadAssetAtPath<GaussianSplatAsset>(ScanAsset))
             {
-                string input=Path.Combine(repo,$"work/scans/scene_{key}.ply");
-                if(!File.Exists(input))throw new FileNotFoundException("Run node scripts/scans/convert.cjs first",input);
-                string output=$"{Root}/Scans/{key}";
-                if(AssetDatabase.LoadAssetAtPath<GaussianSplatAsset>($"{output}/scene_{key}.asset"))continue;
+                string input=Path.GetFullPath(Path.Combine(Application.dataPath,"../work/scans/scene_performance.ply"));
+                if(!File.Exists(input))throw new FileNotFoundException("Missing performance PLY",input);
                 var type=typeof(GaussianSplatAssetCreator);
                 var window=ScriptableObject.CreateInstance<GaussianSplatAssetCreator>();
                 try
                 {
                     void Set(string name,object value)=>type.GetField(name,Private).SetValue(window,value);
-                    Set("m_InputFile",input);Set("m_OutputFolder",output);Set("m_ImportCameras",false);
+                    Set("m_InputFile",input);Set("m_OutputFolder",ScanFolder);Set("m_ImportCameras",false);
                     Set("m_Quality",Enum.Parse(type.GetNestedType("DataQuality",BindingFlags.NonPublic),"High"));
                     type.GetMethod("ApplyQualityLevel",Private).Invoke(window,null);
                     // SOG sources contain only DC color. Do not cluster SH, which would add a costly unnecessary k-means pass.
                     Set("m_FormatColor",GaussianSplatAsset.ColorFormat.Norm8x4);
                     type.GetMethod("CreateAsset",Private).Invoke(window,null);
-                    if(!AssetDatabase.LoadAssetAtPath<GaussianSplatAsset>($"{output}/scene_{key}.asset"))throw new InvalidOperationException("Scan import failed: "+key);
+                    if(!AssetDatabase.LoadAssetAtPath<GaussianSplatAsset>(ScanAsset))throw new InvalidOperationException("Performance scan import failed");
                 }
                 finally{UnityEngine.Object.DestroyImmediate(window);EditorUtility.ClearProgressBar();}
             }
@@ -52,7 +49,7 @@ namespace D22.Editor
         public static void Setup()
         {
             ConfigureRendering();SetupWine();
-            for(int i=0;i<ScanKeys.Length;i++)CreateScan(i);
+            CreatePerformance();
             CreateMenu();
             ConfigureBuildScenes();
             PlayerSettings.productName="A Gift for D22";
@@ -88,14 +85,14 @@ namespace D22.Editor
             go.transform.localScale*=.42f/Mathf.Max(.01f,bounds.size.y);
             PrefabUtility.SaveAsPrefabAsset(go,Root+"/Prefabs/WinePickup.prefab");UnityEngine.Object.DestroyImmediate(go);
         }
-        static void CreateScan(int index)
+        static void CreatePerformance()
         {
-            string key=ScanKeys[index],path=Scenes+ScanScenes[index]+".unity";
+            const string path=Scenes+"D22_Performance.unity";
+            var asset=AssetDatabase.LoadAssetAtPath<GaussianSplatAsset>(ScanAsset);
+            if(!asset)throw new InvalidOperationException("Missing imported performance scan");
             if(File.Exists(path))return; // Preserve collaborators' authored camera/exit placements.
-            var asset=AssetDatabase.LoadAssetAtPath<GaussianSplatAsset>($"{Root}/Scans/{key}/scene_{key}.asset");
-            if(!asset)throw new InvalidOperationException("Missing imported scan: "+key);
             var scene=EditorSceneManager.NewScene(NewSceneSetup.EmptyScene,NewSceneMode.Single);
-            var scan=new GameObject("Scan - "+key);scan.transform.rotation=Quaternion.Euler(0,0,180);scan.transform.localScale=new Vector3(1,1,-1);
+            var scan=new GameObject("Scan - performance");scan.transform.rotation=Quaternion.Euler(0,0,180);scan.transform.localScale=new Vector3(1,1,-1);
             var gs=scan.AddComponent<GaussianSplatRenderer>();gs.m_Asset=asset;gs.m_SHOrder=0;
             string package="Packages/org.nesnausk.gaussian-splatting/Shaders/";
             gs.m_ShaderSplats=AssetDatabase.LoadAssetAtPath<Shader>(package+"RenderGaussianSplats.shader");
@@ -108,14 +105,8 @@ namespace D22.Editor
             var walk=cam.AddComponent<D22ScanWalk>();
             Vector3 min=-asset.boundsMax-Vector3.one*1.5f,max=-asset.boundsMin+Vector3.one*1.5f;
             walk.bounds=new Bounds((min+max)*.5f,max-min);walk.speed=Mathf.Clamp(Mathf.Max(walk.bounds.size.x,walk.bounds.size.z)/50,.45f,1.4f);
-            // Scan interior lighting is captured in its color; this light only illuminates the bottle prop.
-            var lamp=new GameObject("Prop Fill").AddComponent<Light>();lamp.type=LightType.Directional;lamp.intensity=1;lamp.transform.rotation=Quaternion.Euler(45,20,0);
-            if(index>0)
-            {
-                var exit=new GameObject("Chapter Exit").AddComponent<D22Exit>();exit.transform.position=new Vector3(0,0,-3);exit.radius=1.7f;
-                exit.nextScene=index==1?D22Bootstrap.SceneName:index==2?"D22_Performance":"END";
-                exit.label=index==1?"门":index==2?"听演出":"离场";
-            }
+            var exit=new GameObject("Chapter Exit").AddComponent<D22Exit>();exit.transform.position=new Vector3(0,0,-3);exit.radius=1.7f;
+            exit.nextScene="END";exit.label="离场";
             EditorSceneManager.SaveScene(scene,path);
         }
         static void CreateMenu()
