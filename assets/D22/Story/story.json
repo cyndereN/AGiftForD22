@@ -35,7 +35,7 @@
     {"id":"closing","speaker":"店主","zh":"等这面听完。","en":"When this side's done.","next":"@heard"},
     {"id":"door","speaker":"店主","zh":"等这面听完我就关门。","en":"I'll close up when this side's done.","next":"@leave"}
   ],
-  "intro": [
+  "history": [
     {
       "zh": "五道口，被一圈高校环绕的街上，坐落着一间名叫 D22 的小酒吧。",
       "en": "Wudaokou. On a street ringed by universities, a small bar called D22."
@@ -71,7 +71,9 @@
     {
       "zh": "珍贵的，是这间拥挤的小屋，以及那些毫无修饰、赤诚纯粹的声响。",
       "en": "What mattered was the crowded little room, and the sound left unadorned, plain and sincere."
-    },
+    }
+  ],
+  "intro": [
     {
       "zh": "录音室的老头把机器推过来。“红的这个是录。对了，帮我问问，唱片店那人，今儿到底几点关门？”",
       "en": "The old man slides the recorder across the desk. “Red to record. Oh, ask the man at the record shop what time he closes tonight, will you?”"

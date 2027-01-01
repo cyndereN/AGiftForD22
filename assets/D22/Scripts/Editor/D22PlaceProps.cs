@@ -5,46 +5,11 @@ using UnityEngine.SceneManagement;
 
 namespace D22.Editor
 {
-    [InitializeOnLoad]
     public static class D22PlaceProps
     {
-        const string DoneKey = "D22.StoryPropsPlaced.v1.";
         const string CricketPath = "Assets/D22/Art/Props/Cricket/cricket.obj";
         const string WhetstonePath = "Assets/D22/Art/Props/Whetstone/whetstone_on_wall.obj";
         const string PigeonPath = "Assets/D22/Art/Props/Pigeon/tripo_convert_24c8a29c-a4ea-40f5-b13a-fda1d5340065.fbx";
-        const string BassPath = "Assets/D22/Art/Props/Bass/bass.obj";
-        static double startedAt = -1;
-
-        static D22PlaceProps()
-        {
-            if (Application.isBatchMode) return;
-            EditorApplication.update += TryAuto;
-        }
-
-        static void TryAuto()
-        {
-            if (EditorApplication.isCompiling || EditorApplication.isUpdating) return;
-            if (EditorApplication.isPlayingOrWillChangePlaymode) return;
-            if (EditorPrefs.GetBool(DoneKey + Application.dataPath, false))
-            {
-                EditorApplication.update -= TryAuto;
-                return;
-            }
-            if (startedAt < 0) startedAt = EditorApplication.timeSinceStartup;
-            bool ready = AssetDatabase.LoadAssetAtPath<GameObject>(CricketPath) != null
-                && AssetDatabase.LoadAssetAtPath<GameObject>(PigeonPath) != null
-                && AssetDatabase.LoadAssetAtPath<GameObject>(BassPath) != null
-                && AssetDatabase.LoadAssetAtPath<GameObject>(WhetstonePath) != null;
-            if (!ready)
-            {
-                if (EditorApplication.timeSinceStartup - startedAt > 600) EditorApplication.update -= TryAuto;
-                return;
-            }
-            EditorApplication.update -= TryAuto;
-            Place();
-            EditorPrefs.SetBool(DoneKey + Application.dataPath, true);
-            Debug.Log("Story props placed in the hutong and D-22 scenes.");
-        }
 
         public static void PlaceBatch()
         {
@@ -63,31 +28,57 @@ namespace D22.Editor
         [MenuItem("D22/Game/Place Story Props")]
         public static void Place()
         {
-            Prepare(CricketPath);
-            Prepare(WhetstonePath);
-            Prepare(PigeonPath);
-            Prepare(BassPath);
-            string previous = SceneManager.GetActiveScene().path;
-            EditorSceneManager.SaveOpenScenes();
-            PlaceHutong();
-            PlaceLive();
-            if (!string.IsNullOrEmpty(previous) && previous != "Assets/D22/Scenes/D22_LiveScan.unity")
-                EditorSceneManager.OpenScene(previous);
+            EnsureProps<D22HutongProps>("D22_Hutong", PlaceHutong);
+        }
+
+        // The scenes already ship with props. Repair missing groups only, including
+        // inactive roots in the lookup so another run preserves authored adjustments.
+        static void EnsureProps<T>(string name, System.Action<GameObject> populate) where T : Component
+        {
+            string path = "Assets/D22/Scenes/" + name + ".unity";
+            var previous = SceneManager.GetActiveScene();
+            var scene = SceneManager.GetSceneByPath(path);
+            bool opened = !scene.isLoaded;
+            if (opened) scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Additive);
+            try
+            {
+                foreach (var obj in scene.GetRootGameObjects())
+                    if (obj.GetComponent<T>()) return;
+                if (scene.isDirty) throw new System.InvalidOperationException("Save edits first: " + path);
+                SceneManager.SetActiveScene(scene);
+                var root = new GameObject("Story Props");
+                try
+                {
+                    populate(root);
+                    EditorSceneManager.MarkSceneDirty(scene);
+                    if (!EditorSceneManager.SaveScene(scene)) throw new System.IO.IOException(path);
+                }
+                catch
+                {
+                    Object.DestroyImmediate(root);
+                    throw;
+                }
+            }
+            finally
+            {
+                if (previous.isLoaded) SceneManager.SetActiveScene(previous);
+                if (opened) EditorSceneManager.CloseScene(scene, true);
+            }
         }
 
         static void Prepare(string path)
         {
             var importer = AssetImporter.GetAtPath(path) as ModelImporter;
             if (importer == null) throw new System.IO.FileNotFoundException(path);
-            importer.indexFormat = ModelImporterIndexFormat.UInt32;
             importer.materialImportMode = ModelImporterMaterialImportMode.ImportViaMaterialDescription;
             importer.SaveAndReimport();
         }
 
-        static void PlaceHutong()
+        static void PlaceHutong(GameObject root)
         {
-            var scene = EditorSceneManager.OpenScene("Assets/D22/Scenes/D22_Hutong.unity", OpenSceneMode.Single);
-            var root = FreshRoot("Story Props");
+            Prepare(CricketPath);
+            Prepare(WhetstonePath);
+            Prepare(PigeonPath);
             var cricket = Spawn(CricketPath, root.transform, new Vector3(0f, 1f, 2f), new Vector3(0f, 20f, 0f), 0.22f);
             cricket.name = "Cricket";
             var stone = Spawn(WhetstonePath, root.transform, new Vector3(1.5f, 1f, 12.5f), new Vector3(0f, 90f, 0f), 1.1f);
@@ -111,27 +102,6 @@ namespace D22.Editor
             }
             root.AddComponent<D22HutongProps>();
             root.SetActive(false);
-            EditorSceneManager.MarkSceneDirty(scene);
-            EditorSceneManager.SaveScene(scene);
-        }
-
-        static void PlaceLive()
-        {
-            var scene = EditorSceneManager.OpenScene("Assets/D22/Scenes/D22_LiveScan.unity", OpenSceneMode.Single);
-            var root = FreshRoot("Story Props");
-            var bass = Spawn(BassPath, root.transform, new Vector3(1.1f, .7f, -15.6f), new Vector3(0f, 160f, 0f), 1.15f);
-            bass.name = "Bass";
-            var over = root.AddComponent<D22OverSplat>();
-            over.shader = Shader.Find("D22/Over Splat");
-            EditorSceneManager.MarkSceneDirty(scene);
-            EditorSceneManager.SaveScene(scene);
-        }
-
-        static GameObject FreshRoot(string name)
-        {
-            var existing = GameObject.Find(name);
-            if (existing) Object.DestroyImmediate(existing);
-            return new GameObject(name);
         }
 
         static GameObject Spawn(string path, Transform parent, Vector3 localPos, Vector3 euler, float targetSize)

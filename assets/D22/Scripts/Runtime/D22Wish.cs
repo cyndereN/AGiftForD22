@@ -17,13 +17,20 @@ namespace D22
         public int Answer { get; private set; } = -1;
         public bool Fulfilled => Answer >= 0;
         public bool Recorded(string id) => recordings.Contains(id);
+        public IReadOnlyList<string> Sounds { get; }
+        public int RecordedCount => recordings.Count;
+        public float RecordedFraction => required.Count == 0 ? 0 : (float)recordings.Count / required.Count;
         public bool Did(string id) => actions.Contains(id);
         public WishPhase Phase => Fulfilled ? WishPhase.Fulfilled
             : !accepted ? WishPhase.Unmet
             : !required.IsSubsetOf(recordings) ? WishPhase.Accepted
             : actions.Count == 0 ? WishPhase.Ready : WishPhase.Responding;
 
-        public D22Wish(params string[] sounds) => required = new HashSet<string>(sounds);
+        public D22Wish(params string[] sounds)
+        {
+            required = new HashSet<string>(sounds);
+            Sounds = Array.AsReadOnly(sounds);
+        }
         public void Accept() => accepted = true;
         public bool Record(string id) => required.Contains(id) && recordings.Add(id);
         public bool Act(string id) => (Phase == WishPhase.Ready || Phase == WishPhase.Responding) && actions.Add(id);

@@ -10,14 +10,13 @@ namespace D22
         D22Stage stage;
         Vector3 facing;
         bool greeted;
-        public override string Title => "03   /   借我站一首";
+        public override string Title => "借我站一首";
         public override string Request => Progress.Phase == WishPhase.Unmet
             ? "鼓棒碰了两下。台上有人探出头来。"
             : "“帮我在底下占个地儿。能看见鼓就行。”";
-        public override string Recordings => Sounds(("guitar","吉他"),("bass","贝斯"),("drums","鼓"));
         public override string Next => Progress.Phase switch
         {
-            WishPhase.Unmet => "到舞台前按 V，听听戴蓝腕带的人。",
+            WishPhase.Unmet => shadow.Active ? "到舞台前，按 E 和戴蓝腕带的人交谈。" : "到舞台前按 V，听听戴蓝腕带的人。",
             WishPhase.Accepted => "录下吉他、贝斯和鼓，让台上留下他的声音。",
             WishPhase.Ready => "到观众席挑一张亮着的票，按 E 留位。",
             _ => Progress.Did("countIn") ? "下台，和蓝腕带的鼓手一起看演出。"
@@ -30,16 +29,10 @@ namespace D22
             stage = flow.Stage;
             drummer = shadow.Drummer;
             echo = shadow.DrumEcho;
-            bool scan = flow.Chapter == "D22_LiveScan";
-            facing = scan ? Vector3.back : Vector3.forward;
-            var arm = Part(drummer,new Vector3(.22f,.79f,0),new Vector3(.1f,.28f,.1f),
-                new Color(.05f,.04f,.04f),PrimitiveType.Capsule);
-            arm.localRotation = Quaternion.Euler(-25,0,8);
-            Part(arm, new Vector3(0,-.73f,0), new Vector3(1.24f,.095f,1.24f), new Color(.1f,.82f,1), PrimitiveType.Cylinder);
+            facing = Vector3.forward;
             for (int i=0; i<2; i++)
             {
-                var spot = scan ? new Vector3(i==0 ? -2.1f : -.1f,1.08f,i==0 ? -11f : -7f)
-                    : new Vector3(i==0 ? -.87f : .72f,1.08f,i==0 ? .28f : -2.87f);
+                var spot = new Vector3(i==0 ? -.87f : .72f,1.08f,i==0 ? .28f : -2.87f);
                 var t = tickets[i] = Group(i==0 ? "Front row" : "Back row",spot);
                 t.rotation = Quaternion.LookRotation(facing);
                 var dark = new Color(.08f,.06f,.05f);
@@ -53,8 +46,21 @@ namespace D22
             workLight.range = 6f;
             workLight.color = new Color(1,.66f,.43f);
             workLight.intensity = 3.4f;
+            StageLamp("bass", stage.BassSpot, new Color(.21f,.55f,1));
+            StageLamp("guitar", stage.GuitarSpot, new Color(1,.26f,.12f));
+            var kit = new Vector3(stage.DrumSpot.x,1,5.46f);
+            StageLamp("drums", kit, new Color(1,.71f,.32f));
             if (Progress.Phase != WishPhase.Unmet) stage.Spawn();
             Refresh();
+        }
+
+        void StageLamp(string id, Vector3 spot, Color color)
+        {
+            var lamp = MemoryLight(id, spot + Vector3.up*1.85f - facing*1.2f, color, 46f, 5.7f);
+            lamp.type = LightType.Spot;
+            lamp.spotAngle = 64;
+            lamp.innerSpotAngle = 32;
+            lamp.transform.LookAt(spot);
         }
 
         void Refresh()
@@ -68,6 +74,7 @@ namespace D22
             }
             echo.gameObject.SetActive(Progress.Recorded("drums"));
             Vector3 spot = stage.StageSpot - facing * .35f;
+            if (Progress.Recorded("drums")) spot += Vector3.left*.73f;
             if (started) spot = Seat(journey.Seat) + Vector3.left * .57f;
             drummer.position = new Vector3(spot.x, .08f, spot.z);
             drummer.rotation = Quaternion.LookRotation(started ? facing : -facing);
@@ -87,7 +94,7 @@ namespace D22
 
         protected override string ActionAt(Camera camera, bool door, bool use)
         {
-            bool atStage = stage.NearStage(camera) && Near(camera,stage.StageSpot,flow.Chapter=="D22_LiveScan"? 6f:1.55f);
+            bool atStage = stage.NearStage(camera) && Near(camera,stage.StageSpot,1.55f);
             if (Progress.Phase == WishPhase.Unmet)
             {
                 if (!stage.NearIntro(camera) && !atStage) return "";
@@ -159,6 +166,7 @@ namespace D22
             After(1.25f, () => {
                 Progress.Act("countIn");
                 Refresh();
+                drummer.GetComponent<D22EchoActor>().LiftHand();
                 Emit(stage.DrumSpot,flow.Abilities.FieldLoop("drums"));
                 Say("鼓手  这儿！给你留着呢。",4);
             });

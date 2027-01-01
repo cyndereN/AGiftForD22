@@ -25,17 +25,22 @@ namespace D22
         public bool Shared => wish.Answer == 1;
         public bool Leaving => leaving > 0f;
         public D22Wish Progress => wish;
-        public string Title => "01   /   唱片店";
+        public string Title => "老板，这张能拆吗";
         public string Request => wish.Phase == WishPhase.Unmet
             ? "“帮我问问，唱片店那人，今儿到底几点关门？”"
             : "“替我看会儿店。我也想从那头推门进来一回。”";
-        public string Recordings => wish.Recorded("drink") ? "倒酒声 · 已收录" : "等待录音";
+        public void ToggleNote()
+        {
+            if (Talking || Leaving || (!Note && D22GameFlow.InputBlocked)) return;
+            Note = !Note;
+            flow.WishModal(Note);
+        }
         public string Next => wish.Phase switch
         {
-            WishPhase.Unmet => "按 V 进入暗影，去柜台找店主。",
+            WishPhase.Unmet => sight.Active ? "去柜台找店主，按 E 交谈。" : "按 V 进入暗影，去柜台找店主。",
             WishPhase.Accepted => "在暗影里对准柜台上的酒瓶，按住 R 录满三秒。",
             WishPhase.Ready => "回到柜台的杯子旁，按 1 给客人倒一杯。",
-            WishPhase.Responding => "柜台外有人等你。按 V 看见他，按 E 听他说。",
+            WishPhase.Responding => sight.Active ? "柜台外有人等你。按 E 听他说。" : "柜台外有人等你。按 V 看见他，按 E 听他说。",
             _ => "可以问问店主几点关门，或直接推门离开。"
         };
 
@@ -96,7 +101,7 @@ namespace D22
         void Reveal()
         {
             wish.At(null);
-            room.Restore(wish.Phase, false);
+            room.Restore(wish.Phase, false, turnCup:true);
             room.Clink();
             room.Bell();
             Say("店主  老板，我这杯还空着呢。");
@@ -149,12 +154,13 @@ namespace D22
         {
             if (finishing) return "";
             if (wish.Fulfilled && exit && exit.nextScene == "D22_Hutong") return "E  推门";
+            if (wish.Phase == WishPhase.Accepted && sight.AwaitingRelease) return "松开 R，重新对准酒瓶";
             if (wish.Phase == WishPhase.Accepted && sight.Aiming) return "按住 R  录音";
             if (CanTalk(viewer)) return wish.Fulfilled ? "E  询问关门时间" : "E  交谈";
             if (wish.Phase == WishPhase.Ready) return AtCounter(viewer) ? "1  倒一杯" : "";
             if (wish.Fulfilled || (wish.Phase == WishPhase.Responding && !called)) return "";
             if (wish.Phase == WishPhase.Unmet && !sight.Active && elapsed < 6f)
-                return "WASD  走动    ·    V  暗影";
+                return D22Look.Locked ? "WASD  走动    ·    V  暗影" : "单击画面转动视角    ·    WASD  走动    ·    V  暗影";
             return sight.Active ? "" : "V  暗影";
         }
 
@@ -252,14 +258,13 @@ namespace D22
             bool tab = keys.tabKey.wasPressedThisFrame;
             if (Note)
             {
-                if (tab || escape) { Note = false; flow.WishModal(false); }
+                if (tab || escape) ToggleNote();
                 return true;
             }
             if (!Talking)
             {
                 if (!tab || D22GameFlow.InputBlocked) return false;
-                Note = true;
-                flow.WishModal(true);
+                ToggleNote();
                 return true;
             }
             if (escape || keys.vKey.wasPressedThisFrame)

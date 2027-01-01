@@ -578,7 +578,7 @@ namespace D22
                 lane.id = kept.id;
                 lane.mute = kept.mute;
                 lane.level = kept.level;
-                lane.drive = lane.drive;
+                lane.drive = kept.drive;
                 lane.room = kept.room;
                 lane.tone = kept.tone;
                 lane.owed = false;
@@ -841,7 +841,7 @@ namespace D22
             if (lane.cap) lane.cap.localPosition = new Vector3(0f, on ? Mathf.Lerp(0.02f, 0.2f, lane.level) : 0.02f, 0f);
             bool monitor = lane.booth || Open;
             lane.source.spatialBlend = monitor ? 0f : 1f;
-            float master = flow != null ? flow.Volume : 0.35f;
+            float master = lane.booth ? flow.MusicLevel : D22GameFlow.ReferenceLevel;
             lane.source.volume = on && !lane.mute ? lane.level * Mathf.Clamp(master * (monitor ? 2.4f : 2.2f), 0f, 1f) : 0f;
             if (lane.driveFx)
             {

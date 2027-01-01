@@ -7,15 +7,17 @@ namespace D22
     public sealed class D22ShopScene : MonoBehaviour
     {
         D22GameFlow flow;
-        Transform boss, seated, secondCup, tea, torn, headphones, foot, ear, album;
+        Transform boss, seated, secondCup, tea, torn, headphones, ear, album;
         Vector3 counter, keeper, seat;
         bool done;
         readonly Dictionary<Color, Material> materials = new();
         AudioSource bell, cup, sleeve, chair, tap, leftEar;
         AudioClip touch, chime, plastic, scrape;
         Transform head, listenerHead, sparePad;
-        Renderer listenerBody;
-        Material customer;
+        D22EchoActor listener;
+        Vector3 cupRest;
+        Light counterLight;
+        float turning;
         public Vector3 Door { get; private set; }
         public Vector3 Bins { get; private set; }
         public Vector3 Actor => (done ? listenerHead : head).position;
@@ -27,13 +29,12 @@ namespace D22
             seated = sight.ShopListener;
             head = boss.Find("Head");
             listenerHead = seated.Find("Head");
-            listenerBody = seated.Find("Body").GetComponent<Renderer>();
-            customer = listenerBody.sharedMaterial;
+            listener = seated.GetComponent<D22EchoActor>();
             keeper = boss.position;
             seat = seated.position;
             counter = shop.bottleSpawn.position;
             Door = FindAnyObjectByType<D22Exit>().transform.position;
-            Bins = keeper + new Vector3(-1.1f, 1, -2.3f);
+            Bins = keeper + new Vector3(-1.1f, 1, -2.46f);
 
             var bone = new Color(.86f,.77f,.56f);
             var ink = new Color(.09f,.08f,.07f);
@@ -52,6 +53,12 @@ namespace D22
             Cup(.465f);
             secondCup = Cup(.465f);
             secondCup.position += Vector3.forward * .16f;
+            cupRest = secondCup.position;
+            counterLight = Group("Restored drink", transform, counter + new Vector3(.3f,.52f,.08f))
+                .gameObject.AddComponent<Light>();
+            counterLight.type = LightType.Point;
+            counterLight.range = 1.8f;
+            counterLight.color = new Color(1,.66f,.32f);
             tea = Part(secondCup, PrimitiveType.Cylinder, new Vector3(0,.056f,0), new Vector3(.086f,.001f,.086f), amber);
 
             album = Group("Demo sleeve", transform, counter + new Vector3(-.194f,.034f,.01f));
@@ -67,7 +74,7 @@ namespace D22
                 Part(torn, PrimitiveType.Cube, new Vector3(.022f*i,0,.018f*Mathf.Sin(i)),new Vector3(.036f,.002f,.14f),
                     new Color(.9f,.94f,1,.34f)).localRotation = Quaternion.Euler(5*i,0,i%2==0?32:-32);
 
-            headphones = Group("Listening headphones", seated, listenerHead.position);
+            headphones = Group("Listening headphones", listenerHead, listenerHead.position);
             headphones.rotation = seated.rotation;
             var trim = new Color(.49f,.32f,.16f);
             Transform Pad(float side)
@@ -84,12 +91,10 @@ namespace D22
             for (int i = 0; i < segments; i++)
             {
                 float a = (i + .5f) * Mathf.PI / segments;
-                var arc = new Vector3(Mathf.Cos(a), Mathf.Sin(a), 0) * .126f;
+                var arc = new Vector3(Mathf.Cos(a)*.13f, Mathf.Sin(a)*.163f, 0);
                 Part(headphones, PrimitiveType.Cube, arc, new Vector3(.011f,.031f,.033f), ink)
                     .localRotation = Quaternion.Euler(0,0,a * Mathf.Rad2Deg);
             }
-            foot = Part(seated, PrimitiveType.Capsule, new Vector3(-.13f,-.37f,.29f), new Vector3(.09f,.115f,.09f), ink);
-            Part(seated, PrimitiveType.Capsule, new Vector3(-.13f,-.14f,.24f), new Vector3(.11f,.23f,.1f), ink);
             ear = Part(transform, PrimitiveType.Cylinder, counter + new Vector3(.34f,.026f,.36f) - transform.position,
                 new Vector3(.14f,.025f,.14f), ink);
             Part(ear, PrimitiveType.Cylinder, Vector3.up, new Vector3(.79f,.11f,.79f), amber);
@@ -111,37 +116,44 @@ namespace D22
             leftEar = Source("Listening", seat + Vector3.up*.7f);
         }
 
-        public void Restore(WishPhase phase, bool shared)
+        public void Restore(WishPhase phase, bool shared, bool turnCup = false)
         {
             bool recorded = (int)phase >= (int)WishPhase.Ready;
             done = phase == WishPhase.Fulfilled;
-            secondCup.localRotation = Quaternion.Euler(0,0,recorded ? 0 : 180);
+            turning = turnCup ? .78f : 0;
+            PoseCup(recorded && !turnCup ? 1 : 0);
             tea.gameObject.SetActive((int)phase >= (int)WishPhase.Responding);
             torn.gameObject.SetActive(done);
             album.gameObject.SetActive((int)phase >= (int)WishPhase.Responding);
             ear.gameObject.SetActive(shared && done);
             headphones.gameObject.SetActive(done);
             sparePad.gameObject.SetActive(!shared);
-            foot.gameObject.SetActive(done);
+            listener.Listening = done;
+            seated.gameObject.SetActive(done);
             boss.gameObject.SetActive(!done);
             boss.position = phase switch {
                 WishPhase.Ready => new Vector3(Door.x-.42f,keeper.y,Door.z-.48f),
-                WishPhase.Responding => keeper + new Vector3(-.44f,0,-2.13f),
+                WishPhase.Responding => keeper + new Vector3(-.34f,0,-1.94f),
                 _ => keeper
             };
             if (phase == WishPhase.Responding)
                 boss.rotation = Quaternion.LookRotation(new Vector3(.85f,0,1));
-            // The seated silhouette takes the shopkeeper's place in the last beat.
-            listenerBody.sharedMaterial = done ? boss.Find("Body").GetComponent<Renderer>().sharedMaterial : customer;
-            listenerHead.GetComponent<Renderer>().sharedMaterial = listenerBody.sharedMaterial;
         }
 
         void Update()
         {
-            if (!done || !foot || !foot.gameObject.activeInHierarchy) return;
-            float beat = Mathf.Sin(Time.time * 9f);
-            foot.localRotation = Quaternion.Euler(82 + beat * 9, 0, 0);
-            seated.localRotation = Quaternion.Euler(beat * 2, 90, 0);
+            if (turning <= 0 || D22GameFlow.InputBlocked) return;
+            turning = Mathf.Max(0, turning - Time.deltaTime);
+            PoseCup(1 - turning/.78f);
+        }
+
+        void PoseCup(float t)
+        {
+            float rise = Mathf.SmoothStep(0,1,t);
+            secondCup.position = cupRest + Vector3.up * (.12f*Mathf.Sin(t*Mathf.PI));
+            secondCup.localRotation = Quaternion.Euler(0,0,180 * (1-rise));
+            counterLight.intensity = .94f*rise;
+            counterLight.enabled = rise > 0;
         }
 
         Transform Group(string label, Transform parent, Vector3 position)
@@ -191,7 +203,7 @@ namespace D22
         {
             source.clip = clip ? clip : touch;
             source.pitch = pitch;
-            source.volume = Mathf.Clamp01(flow.Volume * gain);
+            source.volume = Mathf.Clamp01(D22GameFlow.ReferenceLevel * gain);
             source.PlayDelayed(delay);
         }
 
@@ -247,6 +259,7 @@ namespace D22
         public void Chair() => Play(chair, scrape, .72f, 1.7f);
         public void Knock(Vector3 where)
         {
+            boss.GetComponent<D22EchoActor>().LiftHand();
             tap.transform.position = where;
             Play(tap, touch, .48f, 2.2f);
         }
